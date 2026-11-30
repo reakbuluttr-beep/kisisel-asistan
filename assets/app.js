@@ -133,6 +133,7 @@
   if (!TITLES[current]) current = 'chat';
 
   function show(tab) {
+    if (tab === 'settings') settingsSec = null; // sekmeye dokununca ayar menüsüne dön
     current = tab;
     store.set('tab', tab);
     $('#view-title').textContent = TITLES[tab];
@@ -797,6 +798,8 @@
   }
 
   // ================= AYARLAR =================
+  let settingsSec = null; // açık ayar bölümü (null = menü)
+
   async function renderSettings() {
     view.innerHTML = '<div class="empty">Yükleniyor…</div>';
     try {
@@ -813,12 +816,46 @@
       ? 'Cron henüz kurulmadı: sunucu bu linki hiç çağırmadı.'
       : (cronAgeMin > 30 ? '✕ Cron ' : '✓ Cron çalışıyor. ') + 'Sunucu en son ' + ago(s.cron.last_url_run) + ' çağırdı' + (s.cron.last_result ? ' (' + s.cron.last_result + ')' : '') + '.';
     const cronCmd = 'curl -s "' + s.cron.url + '" > /dev/null 2>&1';
+    const cronCmdWget = 'wget -q -O /dev/null "' + s.cron.url + '"';
     const byId = (id) => s.providers.find((x) => x.id === id);
     const chain = s.chain.filter((id) => byId(id));
     let selected = chain[0] || 'gemini';
+    const devCount = s.push.devices.length;
+    const cronOk = cronClass === 'ok';
+    const MENU = [
+      ['ai', 'Yapay zekâ', chain.length ? chain.map((id) => byId(id).ad).join(' → ') : 'Henüz eklenmedi', chain.length ? 'ok' : 'bad',
+        '<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><rect x="7" y="7" width="10" height="10" rx="2"/>'],
+      ['bildirim', 'Bildirimler ve cron', `${devCount ? devCount + ' cihazda açık' : 'Bildirim kapalı'} · Cron ${cronOk ? 'çalışıyor' : cronClass === 'bad' ? 'durdu' : 'kurulmadı'}`,
+        devCount && cronOk ? 'ok' : cronClass === 'bad' ? 'bad' : 'warn',
+        '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>'],
+      ['ofis', 'Sanal Ofis', s.ofis.key_set ? 'Bağlı (anahtar kayıtlı)' : 'Bağlanmadı', s.ofis.key_set ? 'ok' : 'off',
+        '<path d="M3 21V8l9-5 9 5v13M9 21v-6h6v6"/>'],
+      ['profil', 'Profil ve güvenlik', `${s.owner_name} · ${s.timezone}`, 'off',
+        '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'],
+      ['guncelleme', 'Güncelleme', `Sürüm ${s.version}` + (s.backups ? ` · ${s.backups} yedek` : ''), 'off',
+        '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'],
+      ['diger', 'Diğer', 'Tanışma, sohbet geçmişi', 'off',
+        '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'],
+    ];
+    const sec = (id, body) => `<section class="set-sec" data-sec="${id}" hidden>
+        <button type="button" class="set-back" data-back>‹ Ayarlar</button>${body}</section>`;
+
     view.innerHTML = `<div>
-      <div class="section-title" style="margin-top:0">Kullanılan yapay zekâlar</div>
+      <nav class="set-menu" id="set-menu">
+        <div class="card set-list">${MENU.map(([id, title, sub, dot, icon]) => `
+          <button type="button" class="set-row" data-open="${id}">
+            <svg viewBox="0 0 24 24">${icon}</svg>
+            <span class="grow"><b>${title}</b><small><i class="dot ${dot}"></i>${esc(sub)}</small></span>
+            <span class="chev">›</span>
+          </button>`).join('')}
+        </div>
+        <button class="btn danger block" id="logout" style="margin-top:14px">Çıkış yap</button>
+        <p class="muted small" style="text-align:center;margin-top:18px">Vexa Asistan ${esc(s.version)}</p>
+      </nav>
+
+      ${sec('ai', `
       <div class="card stack">
+        <div class="sub-title">Kullanılan yapay zekâlar</div>
         <p class="muted small" style="margin:0">Vexa önce 1. sıradakini kullanır. O hata verirse ya da hakkı biterse sıradakine geçer. İki veya daha fazlası varsa sohbette "Tartıştır" düğmesi çıkar.</p>
         <div class="chain">${chain.length ? chain.map((id, i) => `
           <div class="chain-row" data-id="${id}">
@@ -828,23 +865,95 @@
             <button class="btn small" data-rm aria-label="Listeden çıkar">✕</button>
           </div>`).join('') : '<div class="muted small">Henüz yapay zekâ eklenmedi. Aşağıdan ekle.</div>'}</div>
       </div>
-
-      <div class="section-title">Yapay zekâ ekle / düzenle</div>
-      <div class="card form" id="ai-card">
+      <div class="card form" id="ai-card" style="margin-top:12px">
+        <div class="sub-title">Ekle / düzenle</div>
         <label>Sağlayıcı
           <select name="provider">${s.providers.map((p) => `<option value="${p.id}">${esc(p.ad)}${chain.includes(p.id) ? ' (listede)' : p.key_set ? ' ✓' : ''}</option>`).join('')}</select>
         </label>
         <div id="ai-fields"></div>
+      </div>`)}
+
+      ${sec('bildirim', `
+      <div class="card form" id="cron-card">
+        <div class="sub-title">Cron durumu</div>
+        <div class="cron-state ${cronClass}">${cronText}</div>
+        <div class="row">
+          <button type="button" class="btn primary grow" id="cron-check">Cron çalışıyor mu? Kontrol et</button>
+          <button type="button" class="btn grow" id="cron-test">Linki şimdi test et</button>
+        </div>
+        <p class="muted small" style="margin:0"><b>Kontrol et:</b> sunucunun cron'u linki en son ne zaman çağırdı, onu gösterir. <b>Linki test et:</b> linki şimdi senin yerine çağırır, link ve hatırlatmalar çalışıyor mu görürsün.</p>
+        <pre class="cron-out" id="cron-out" hidden></pre>
       </div>
 
-      <div class="section-title">Profil</div>
+      <div class="card form" style="margin-top:12px">
+        <div class="sub-title">Cron kurulumu (DirectAdmin)</div>
+        <ol class="steps">
+          <li>Aşağıdaki komutu <b>Kopyala</b>.</li>
+          <li>DirectAdmin → <b>Gelişmiş Özellikler → Cron Jobs</b>.</li>
+          <li>Dakika <code>*/5</code>, Saat <code>*</code>, Gün <code>*</code>, Ay <code>*</code>, Haftanın günü <code>*</code>.</li>
+          <li>Komut alanına yapıştır, <b>Ekle</b>.</li>
+          <li>5–10 dk sonra buraya dönüp <b>Kontrol et</b>'e bas.</li>
+        </ol>
+        <label>Cron komutu
+          <div class="row"><input class="grow" type="text" readonly value="${esc(cronCmd)}" id="cron-cmd"><button type="button" class="btn small" data-copy="cron-cmd">Kopyala</button></div>
+        </label>
+        <label>curl çalışmazsa bu komut
+          <div class="row"><input class="grow" type="text" readonly value="${esc(cronCmdWget)}" id="cron-cmd2"><button type="button" class="btn small" data-copy="cron-cmd2">Kopyala</button></div>
+        </label>
+        <label>Sadece link
+          <div class="row"><input class="grow" type="text" readonly value="${esc(s.cron.url)}" id="cron-url"><button type="button" class="btn small" data-copy="cron-url">Kopyala</button></div>
+        </label>
+        <button type="button" class="btn ghost small" id="cron-regen">Linki yenile (eskisi çalışmaz olur)</button>
+      </div>
+
+      <div class="card form" id="push-card" style="margin-top:12px">
+        <div class="sub-title">Bu cihaz</div>
+        <div id="push-device" class="muted small">Kontrol ediliyor…</div>
+        <div class="row">
+          <button type="button" class="btn primary grow" id="push-on" hidden>Bildirimleri aç</button>
+          <button type="button" class="btn grow" id="push-off" hidden>Bu cihazda kapat</button>
+          <button type="button" class="btn grow" id="push-test">Test bildirimi gönder</button>
+        </div>
+        <div class="muted small">Bildirim açık cihazlar: ${devCount ? s.push.devices.map((d) => esc(d.cihaz)).join(', ') : 'yok'}</div>
+      </div>
+
+      <form class="card form" id="notify-form" style="margin-top:12px">
+        <div class="sub-title">Hatırlatma ayarları</div>
+        <div class="row">
+          <label class="grow">Saatli işleri hatırlat
+            <select name="once_dk">${s.leads.map((m) => `<option value="${m}"${m === s.bildirim.once_dk ? ' selected' : ''}>${m === 0 ? 'Tam saatinde' : m + ' dk önce'}</option>`).join('')}</select>
+          </label>
+          <label class="grow">Akşam kontrolü<input type="time" name="aksam" value="${esc(s.bildirim.aksam)}"></label>
+        </div>
+        <p class="muted small" style="margin:0">Akşam kontrolü: o saatte sonucu bildirilmemiş iş varsa "Günü kapatalım mı?" bildirimi gelir. Kapatmak için saati sil.</p>
+        <button class="btn" type="submit">Kaydet</button>
+      </form>`)}
+
+      ${sec('ofis', `
+      <form class="card form" id="ofis-form">
+        <p class="muted small" style="margin:0">Vexa'nın ajanlarını Sanal Ofis'te göstermek için ofisin verdiği okuma anahtarını gir. Anahtar sunucuda public_html dışında, bu projeye özel bir dosyada saklanır.</p>
+        <label>Sanal Ofis okuma anahtarı<input type="password" name="key" autocomplete="off" placeholder="${s.ofis.key_set ? 'Kayıtlı ✓ (değiştirmek için yenisini yaz)' : 'ofis_…'}"></label>
+        <button class="btn primary" type="submit">Anahtarı kaydet</button>
+        <div class="muted small">Ofiste Ayarlar → Bağlantı'daki proje kartına bu adresi yaz:</div>
+        <div class="row"><input class="grow" type="text" readonly value="${esc(s.ofis.url)}" id="ofis-url"><button type="button" class="btn small" id="copy-url">Kopyala</button></div>
+        ${s.ofis.key_set ? '<button type="button" class="btn ghost small" id="ofis-del">Anahtarı sil (bağlantıyı kes)</button>' : '<p class="muted small" style="margin:0">Adres, anahtar kaydedilince çalışmaya başlar.</p>'}
+      </form>`)}
+
+      ${sec('profil', `
       <form class="card form" id="profile-form">
+        <div class="sub-title">Profil</div>
         <label>Sana nasıl hitap etsin?<input type="text" name="owner_name" maxlength="40" value="${esc(s.owner_name)}"></label>
         <label>Saat dilimi<select name="timezone">${s.timezones.map((z) => `<option${z === s.timezone ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
         <button class="btn primary" type="submit">Kaydet</button>
       </form>
+      <form class="card form" id="pw-form" style="margin-top:12px">
+        <div class="sub-title">Şifre</div>
+        <label>Mevcut şifre<input type="password" name="current" autocomplete="current-password" required></label>
+        <label>Yeni şifre<input type="password" name="new" minlength="6" autocomplete="new-password" required></label>
+        <button class="btn" type="submit">Şifreyi değiştir</button>
+      </form>`)}
 
-      <div class="section-title">Güncelleme</div>
+      ${sec('guncelleme', `
       <form class="card form" id="update-form">
         <div>Kurulu sürüm: <strong>${esc(s.version)}</strong></div>
         ${s.zip ? `
@@ -859,71 +968,26 @@
           <button class="btn primary" type="submit">Güncellemeyi yükle</button>
           ${s.backups ? '<button class="btn" type="button" id="rollback">Son yedeğe geri dön</button>' : ''}`
         : '<p class="error">Sunucuda PHP zip eklentisi kapalı. Hosting panelinden açılırsa uygulama içinden güncelleme yapılabilir.</p>'}
-      </form>
+      </form>`)}
 
-      <div class="section-title">Bildirimler</div>
-      <div class="card form" id="push-card">
-        <div id="push-device" class="muted small">Kontrol ediliyor…</div>
-        <div class="row">
-          <button type="button" class="btn primary grow" id="push-on" hidden>Bu cihazda bildirimleri aç</button>
-          <button type="button" class="btn grow" id="push-off" hidden>Bu cihazda kapat</button>
-          <button type="button" class="btn grow" id="push-test">Test bildirimi gönder</button>
-        </div>
-        <div class="muted small">Bildirim açık cihazlar: ${s.push.devices.length ? s.push.devices.map((d) => esc(d.cihaz)).join(', ') : 'yok'}</div>
-        <form class="form" id="notify-form">
-          <div class="row">
-            <label class="grow">Saatli işleri hatırlat
-              <select name="once_dk">${s.leads.map((m) => `<option value="${m}"${m === s.bildirim.once_dk ? ' selected' : ''}>${m === 0 ? 'Tam saatinde' : m + ' dk önce'}</option>`).join('')}</select>
-            </label>
-            <label class="grow">Akşam kontrolü<input type="time" name="aksam" value="${esc(s.bildirim.aksam)}"></label>
-          </div>
-          <p class="muted small" style="margin:0">Akşam kontrolü: o saatte sonucu bildirilmemiş iş varsa "Günü kapatalım mı?" bildirimi gelir. Kapatmak için saati sil.</p>
-          <button class="btn" type="submit">Kaydet</button>
-        </form>
-      </div>
-
-      <div class="section-title">Cron (otomatik çalışma)</div>
-      <div class="card form" id="cron-card">
-        <div class="cron-state ${cronClass}">${cronText}</div>
-        <p class="muted small" style="margin:0">Hatırlatmaların zamanında gitmesi için sunucunun bu linki 5 dakikada bir çağırması gerekir. DirectAdmin → <strong>Gelişmiş Özellikler → Cron Jobs</strong> → Dakika <code>*/5</code>, diğer alanlar <code>*</code>, komut olarak aşağıdakini yapıştır.</p>
-        <label>Cron komutu
-          <div class="row"><input class="grow" type="text" readonly value="${esc(cronCmd)}" id="cron-cmd"><button type="button" class="btn small" data-copy="cron-cmd">Kopyala</button></div>
-        </label>
-        <label>Cron linki
-          <div class="row"><input class="grow" type="text" readonly value="${esc(s.cron.url)}" id="cron-url"><button type="button" class="btn small" data-copy="cron-url">Kopyala</button></div>
-        </label>
-        <div class="row">
-          <button type="button" class="btn primary grow" id="cron-test">Cron linkini test et</button>
-          <button type="button" class="btn ghost grow" id="cron-regen">Linki yenile</button>
-        </div>
-        <pre class="cron-out" id="cron-out" hidden></pre>
-      </div>
-
-      <div class="section-title">Sanal Ofis</div>
-      <form class="card form" id="ofis-form">
-        <p class="muted small" style="margin:0">Vexa'nın ajanlarını Sanal Ofis'te göstermek için ofisin verdiği okuma anahtarını gir. Anahtar sunucuda public_html dışında, bu projeye özel bir dosyada saklanır.</p>
-        <label>Sanal Ofis okuma anahtarı<input type="password" name="key" autocomplete="off" placeholder="${s.ofis.key_set ? 'Kayıtlı ✓ (değiştirmek için yenisini yaz)' : 'ofis_…'}"></label>
-        <button class="btn primary" type="submit">Anahtarı kaydet</button>
-        <div class="muted small">Ofiste Ayarlar → Bağlantı'daki proje kartına bu adresi yaz:</div>
-        <div class="row"><input class="grow" type="text" readonly value="${esc(s.ofis.url)}" id="ofis-url"><button type="button" class="btn small" id="copy-url">Kopyala</button></div>
-        ${s.ofis.key_set ? '<button type="button" class="btn ghost small" id="ofis-del">Anahtarı sil (bağlantıyı kes)</button>' : '<p class="muted small" style="margin:0">Adres, anahtar kaydedilince çalışmaya başlar.</p>'}
-      </form>
-
-      <div class="section-title">Güvenlik</div>
-      <form class="card form" id="pw-form">
-        <label>Mevcut şifre<input type="password" name="current" autocomplete="current-password" required></label>
-        <label>Yeni şifre<input type="password" name="new" minlength="6" autocomplete="new-password" required></label>
-        <button class="btn" type="submit">Şifreyi değiştir</button>
-      </form>
-
-      <div class="section-title">Diğer</div>
+      ${sec('diger', `
       <div class="card stack">
         <button class="btn" id="restart-onboarding">Tanışmayı yeniden başlat</button>
         <button class="btn" id="clear-chat">Sohbet geçmişini temizle</button>
-        <button class="btn danger" id="logout">Çıkış yap</button>
-      </div>
-      <p class="muted small" style="text-align:center;margin-top:18px">Vexa Asistan ${esc(s.version)}</p>
+      </div>`)}
     </div>`;
+
+    // Menü ↔ bölüm geçişi
+    const openSec = (id) => {
+      settingsSec = id;
+      $('#set-menu').hidden = !!id;
+      $$('.set-sec').forEach((x) => { x.hidden = x.dataset.sec !== id; });
+      $('#view-title').textContent = id ? MENU.find((m) => m[0] === id)[1] : 'Ayarlar';
+      view.scrollTop = 0;
+    };
+    $$('[data-open]').forEach((b) => { b.onclick = () => openSec(b.dataset.open); });
+    $$('[data-back]').forEach((b) => { b.onclick = () => openSec(null); });
+    openSec(settingsSec && MENU.some((m) => m[0] === settingsSec) ? settingsSec : null);
 
     // Sıralama: yukarı taşı / listeden çıkar
     const saveChain = (ids) => busy(null, async () => { Object.assign(s, await api('ai.chain', { chain: ids })); drawSettings(s); });
@@ -1070,6 +1134,26 @@
         catch { inp.select(); toast('Seçtim, kopyalayabilirsin.'); }
       };
     });
+    $('#cron-check').onclick = (e) => busy(e.target, async () => {
+      Object.assign(s, await api('settings'));
+      const st = s.cron;
+      const out = $('#cron-out');
+      out.hidden = false;
+      if (!st.last_url_run) {
+        out.textContent = '✕ Sunucunun cron\'u bu linki henüz hiç çağırmadı.\n\nDirectAdmin\'de cron eklediysen 5–10 dakika bekleyip tekrar kontrol et. Hâlâ böyleyse komutun ve "*/5" ayarının doğru girildiğini kontrol et ya da "curl çalışmazsa bu komut" satırını dene.';
+      } else {
+        const min = Math.round((Date.now() - new Date(st.last_url_run).getTime()) / 60000);
+        out.textContent = (min <= 10 ? '✓ Cron çalışıyor.' : min <= 30 ? '! Cron gecikiyor.' : '✕ Cron durmuş görünüyor.')
+          + `\nSunucu linki en son ${min < 1 ? 'az önce' : min + ' dakika önce'} çağırdı.`
+          + (st.last_result ? `\nO çalışmada: ${st.last_result}.` : '')
+          + (min > 10 ? '\n\n5 dakikada bir çağrılması gerekiyor. DirectAdmin\'deki cron ayarını kontrol et.' : '');
+      }
+      const box = $('.cron-state');
+      const age = s.cron.last_url_run ? (Date.now() - new Date(s.cron.last_url_run).getTime()) / 60000 : null;
+      box.className = 'cron-state ' + (age === null ? 'warn' : age > 30 ? 'bad' : 'ok');
+      box.textContent = age === null ? 'Cron henüz kurulmadı: sunucu bu linki hiç çağırmadı.'
+        : (age > 30 ? '✕ Cron ' : '✓ Cron çalışıyor. ') + 'Sunucu en son ' + ago(s.cron.last_url_run) + ' çağırdı' + (s.cron.last_result ? ' (' + s.cron.last_result + ')' : '') + '.';
+    });
     $('#cron-test').onclick = (e) => busy(e.target, async () => {
       const out = $('#cron-out');
       let res, json;
@@ -1087,7 +1171,7 @@
       if (json.ozet) lines.push('Günlük özet: ' + json.ozet);
       if (json.not) lines.push(json.not);
       if (json.hatalar && json.hatalar.length) lines.push('Hatalar: ' + json.hatalar.join(' · '));
-      lines.push(s.cron.last_url_run ? '' : 'Not: Bu test elle yapıldı. Sunucu cron\'u kurulunca yukarıdaki durum "en son … önce çalıştı" olur.');
+      lines.push('\nNot: Bu test elle yapıldı, "Cron durumu" kutusunu değiştirmez. Sunucunun cron\'u çalışıyor mu görmek için "Kontrol et"e bas.');
       out.textContent = lines.filter(Boolean).join('\n');
     });
     $('#cron-regen').onclick = (e) => {
