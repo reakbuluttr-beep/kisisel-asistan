@@ -1,0 +1,23 @@
+Options -Indexes
+DirectoryIndex index.php
+
+# İç klasörlere dışarıdan erişimi engelle
+RedirectMatch 404 /(app|data|tools)(/|$)
+<FilesMatch "^(vexa-package\.json|README\.md|\.gitignore)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+AddType application/manifest+json .webmanifest
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "same-origin"
+  <FilesMatch "^sw\.js$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
