@@ -703,8 +703,17 @@
           <span class="file-name" id="ig-name">Seçilmedi</span>
           <input type="file" id="ig-file" aria-label="Instagram veri dosyası seç">
         </div>
+        ${d.has ? '<label class="check"><input type="checkbox" name="replace"> Eski yüklemeleri sil, sadece bu dosyayı kullan</label>' : ''}
         <button class="btn primary" type="submit">Yükle ve karşılaştır</button>
       </form>`;
+    const uploads = (d.uploads || []).length ? `
+      <div class="card">
+        <div class="row" style="justify-content:space-between"><div class="sub-title">Yüklemeler</div><button type="button" class="btn small danger" id="ig-reset">Tümünü sil</button></div>
+        <div class="ig-uploads">${d.uploads.map((u, i) => `
+          <div class="ig-up"><span class="grow"><b>${esc(fmt(u.at))}</b>${i === 0 ? ' <span class="badge">son</span>' : ''}<small>${u.followers} takipçi · ${u.following} takip${u.partial ? ' · tek liste' : ''}</small></span>
+          <button type="button" class="btn small" data-del-at="${esc(u.at)}" aria-label="Bu yüklemeyi sil">Sil</button></div>`).join('')}</div>
+        <p class="muted small" style="margin:8px 0 0">"Bırakanlar" son iki yükleme karşılaştırılarak bulunur. Eksik ya da hatalı bir yüklemeyi silersen karşılaştırma kalanlara göre yeniden yapılır.</p>
+      </div>` : '';
     const howto = `
       <details class="card howto"${d.has ? '' : ' open'}>
         <summary>Instagram verisini nasıl indiririm?</summary>
@@ -739,6 +748,7 @@
         <div class="ig-tabs">${IG_TABS.map(([k, l]) => `<button data-k="${k}" class="${k === igTab ? 'on' : ''}">${l} <small>${count(k)}</small></button>`).join('')}</div>
         <div class="card ig-list" id="ig-list"></div>
         ${upload}
+        ${uploads}
         ${howto}
       </div>`;
       const drawList = () => {
@@ -753,6 +763,14 @@
       drawList();
     }
 
+    $$('[data-del-at]').forEach((b) => { b.onclick = () => {
+      if (!confirm('Bu yükleme silinsin mi?')) return;
+      busy(b, async () => { const nd = await api('instagram.delete', { at: b.dataset.delAt }); toast('Yükleme silindi.'); drawInsta(nd); });
+    }; });
+    if ($('#ig-reset')) $('#ig-reset').onclick = (e) => {
+      if (!confirm('Bütün Instagram yüklemeleri silinsin mi? Baştan başlarsın.')) return;
+      busy(e.target, async () => { const nd = await api('instagram.reset'); toast('Bütün yüklemeler silindi.'); drawInsta(nd); });
+    };
     const fi = $('#ig-file');
     fi.addEventListener('change', () => { $('#ig-name').textContent = fi.files[0] ? fi.files[0].name : 'Seçilmedi'; });
     $('#ig-form').addEventListener('submit', (e) => {
@@ -761,6 +779,11 @@
       if (!f) { toast('Önce Instagram dosyasını seç.', true); return; }
       const fd = new FormData();
       fd.append('file', f);
+      const rep = e.target.replace;
+      if (rep && rep.checked) {
+        if (!confirm('Eski yüklemeler silinsin ve sadece bu dosya kullanılsın mı?')) return;
+        fd.append('replace', '1');
+      }
       busy($('button[type=submit]', e.target), async () => {
         const nd = await api('instagram.import', fd);
         toast('Yüklendi ve karşılaştırıldı.');

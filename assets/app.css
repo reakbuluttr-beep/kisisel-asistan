@@ -270,3 +270,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .set-sec[hidden], .set-menu[hidden] { display: none; }
 .diag { margin: 10px 0 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
 .warn-text { color: #fcd34d; font-size: 14px; }
+
+.ig-uploads { display: grid; margin-top: 8px; }
+.ig-up { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ig-up:last-child { border-bottom: 0; }
+.ig-up .grow { flex: 1; display: grid; gap: 2px; font-size: 14px; }
+.ig-up small { color: var(--muted); font-size: 12px; }
+.check { display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--text); }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); }

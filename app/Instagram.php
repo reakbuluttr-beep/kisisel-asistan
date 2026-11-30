@@ -16,7 +16,7 @@ final class Instagram
     private const MAX_FILE_BYTES = 200 * 1024 * 1024;
 
     /** Yüklenen .zip ya da .json dosyasını içe aktarır. */
-    public static function import(string $path, string $originalName): array
+    public static function import(string $path, string $originalName, bool $replaceOld = false): array
     {
         if (!is_file($path) || filesize($path) > self::MAX_FILE_BYTES) {
             throw new UserError('Dosya yüklenemedi ya da çok büyük (en fazla 200 MB). Instagram\'dan sadece "Takipçiler ve takip edilenler" verisini iste.');
@@ -85,6 +85,9 @@ final class Instagram
             $snap[$k] = $list;
         }
 
+        if ($replaceOld) {
+            Store::write('instagram', ['snapshots' => [], 'last_diff' => null]);
+        }
         // Tek dosya yüklendiyse eksik listeyi bir önceki yüklemeden tamamla.
         $store = Store::read('instagram', ['snapshots' => []]);
         $prev = $store['snapshots'] ? end($store['snapshots']) : null;
@@ -175,13 +178,47 @@ final class Instagram
         return [$out, $stats];
     }
 
+    /** Bir yüklemeyi siler ($at: yüklemenin zamanı). Karşılaştırma kalanlara göre yeniden yapılır. */
+    public static function deleteSnapshot(string $at): array
+    {
+        Store::update('instagram', static function (array &$s) use ($at): void {
+            $before = count($s['snapshots'] ?? []);
+            $s['snapshots'] = array_values(array_filter($s['snapshots'] ?? [], static fn($x) => $x['at'] !== $at));
+            if (count($s['snapshots']) === $before) {
+                throw new UserError('Yükleme bulunamadı.');
+            }
+            $s['last_diff'] = self::diffOf($s['snapshots']);
+        }, ['snapshots' => []]);
+        Ofis::log('instagram', 'Eski bir Instagram yüklemesini sildim.');
+        return self::view();
+    }
+
+    /** Bütün yüklemeleri siler. */
+    public static function reset(): array
+    {
+        Store::write('instagram', ['snapshots' => [], 'last_diff' => null]);
+        Ofis::log('instagram', 'Bütün Instagram yüklemelerini sildim, baştan başlıyorum.');
+        return self::view();
+    }
+
+    private static function diffOf(array $snaps): ?array
+    {
+        $n = count($snaps);
+        if ($n < 2) {
+            return null;
+        }
+        [$prev, $cur] = [$snaps[$n - 2], $snaps[$n - 1]];
+        return ['since' => $prev['at'], 'lost' => count(array_diff($prev['followers'], $cur['followers'])),
+            'gained' => count(array_diff($cur['followers'], $prev['followers']))];
+    }
+
     /** Ekranda gösterilecek karşılaştırma. */
     public static function view(): array
     {
         $store = Store::read('instagram', ['snapshots' => []]);
         $snaps = $store['snapshots'] ?? [];
         if (!$snaps) {
-            return ['has' => false];
+            return ['has' => false, 'uploads' => []];
         }
         $cur = end($snaps);
         $prev = count($snaps) > 1 ? $snaps[count($snaps) - 2] : null;
@@ -193,6 +230,10 @@ final class Instagram
             'prev_at' => $prev['at'] ?? null,
             'partial' => $cur['partial'] ?? false,
             'diag' => $cur['diag'] ?? null,
+            'uploads' => array_reverse(array_map(static fn($x) => [
+                'at' => $x['at'], 'followers' => count($x['followers']), 'following' => count($x['following']),
+                'partial' => $x['partial'] ?? false,
+            ], $snaps)),
             'counts' => ['followers' => count($followers), 'following' => count($following)],
             'lists' => [
                 'lost' => $prev ? array_values(array_diff($prev['followers'], $followers)) : null,

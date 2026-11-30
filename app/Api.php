@@ -240,7 +240,13 @@ final class Api
                     throw new UserError('Dosya yüklenemedi (kod ' . (int)($f['error'] ?? 4) . '). Dosya sunucunun yükleme sınırından büyük olabilir.');
                 }
                 @set_time_limit(120);
-                return Instagram::import($f['tmp_name'], (string)$f['name']);
+                return Instagram::import($f['tmp_name'], (string)$f['name'], !empty($in['replace']));
+
+            case 'instagram.delete':
+                return Instagram::deleteSnapshot($s('at'));
+
+            case 'instagram.reset':
+                return Instagram::reset();
 
             // ----- Bildirimler ve cron -----
             case 'push.key':
