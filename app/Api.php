@@ -64,41 +64,57 @@ final class Api
                 ];
 
             case 'chat.send':
-                $text = str_limit($s('text'), 4000);
-                if ($text === '') {
-                    throw new UserError('Boş mesaj gönderilemez.');
-                }
+                // Mesaj önce kaydedilir; telefon bağlantıyı kesse (sekme/uygulama değişse)
+                // bile sunucu cevabı üretip kaydetmeye devam eder.
+                ignore_user_abort(true);
                 session_write_close(); // uzun istek diğer ekranları kilitlemesin
-                @set_time_limit(300);
-                $history = array_map(
-                    static fn($m) => ['role' => $m['role'], 'content' => $m['content']],
-                    Data::messages(20)
-                );
-                $history[] = ['role' => 'user', 'content' => $text];
                 $debate = !empty($in['debate']);
-                if ($debate) {
-                    @set_time_limit(400);
+                @set_time_limit($debate ? 400 : 300);
+                $retry = !empty($in['retry']);
+                if ($retry) {
+                    // Son kullanıcı mesajını yeniden cevapla; önceki hata notunu kaldır.
+                    $userMsg = Store::update('messages', static function (array &$all): ?array {
+                        while ($all && !empty(end($all)['error'])) {
+                            array_pop($all);
+                        }
+                        $last = end($all);
+                        return ($last && $last['role'] === 'user') ? $last : null;
+                    });
+                    if ($userMsg === null) {
+                        throw new UserError('Tekrar denenecek mesaj bulunamadı.');
+                    }
+                    $debate = $debate || !empty($userMsg['debate']);
+                } else {
+                    $text = str_limit($s('text'), 4000);
+                    if ($text === '') {
+                        throw new UserError('Boş mesaj gönderilemez.');
+                    }
+                    $userMsg = ['id' => new_id(), 'role' => 'user', 'content' => $text, 'at' => now()->format('c'), 'debate' => $debate];
+                    Data::appendMessages([$userMsg]);
                 }
+                $history = array_values(array_map(
+                    static fn($m) => ['role' => $m['role'], 'content' => $m['content']],
+                    array_filter(Data::messages(21), static fn($m) => empty($m['error']))
+                ));
                 Ofis::busy('vexa', true);
                 try {
                     $res = Providers::chat($history, $debate);
                 } catch (\Throwable $e) {
                     Ofis::busy('vexa', false);
                     Ofis::log('vexa', 'Mesaja cevap veremedim: hiçbir yapay zekâ yanıt vermedi.', 'hata');
-                    throw $e;
+                    $errMsg = ['id' => new_id(), 'role' => 'assistant', 'error' => true, 'at' => now()->format('c'),
+                        'content' => $e instanceof UserError ? $e->getMessage() : 'Sunucu hatası: ' . $e->getMessage()];
+                    Data::appendMessages([$errMsg]);
+                    return ['messages' => [$userMsg, $errMsg], 'failed' => true];
                 }
                 Ofis::busy('vexa', false);
                 Ofis::log('vexa', ($debate ? 'Soruyu yapay zekâlara tartıştırdım ve cevapladım' : Context::ownerName() . ' ile konuştum')
                     . ($res['actions'] ? ', ' . count($res['actions']) . ' kayıt yaptım.' : '.'));
                 $reply = $res['text'] !== '' ? $res['text'] : ($res['actions'] ? 'Tamamdır.' : '…');
-                $at = now()->format('c');
-                $msgs = [
-                    ['id' => new_id(), 'role' => 'user', 'content' => $text, 'at' => $at, 'debate' => $debate],
-                    ['id' => new_id(), 'role' => 'assistant', 'content' => $reply, 'actions' => $res['actions'], 'at' => $at,
-                        'provider' => $res['provider'], 'notes' => $res['notes'], 'opinions' => $res['opinions']],
-                ];
-                Data::appendMessages($msgs);
-                return ['messages' => $msgs];
+                $asst = ['id' => new_id(), 'role' => 'assistant', 'content' => $reply, 'actions' => $res['actions'], 'at' => now()->format('c'),
+                    'provider' => $res['provider'], 'notes' => $res['notes'], 'opinions' => $res['opinions']];
+                Data::appendMessages([$asst]);
+                return ['messages' => [$userMsg, $asst]];
 
             case 'chat.clear':
                 Store::write('messages', []);

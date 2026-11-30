@@ -247,3 +247,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .cron-state.bad { background: #3a1616; color: #fca5a5; }
 .cron-out { white-space: pre-wrap; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 0; font-family: ui-monospace, Menlo, monospace; }
 #cron-card input[readonly], #ofis-form input[readonly] { font-size: 13px; font-family: ui-monospace, Menlo, monospace; }
+
+/* ---------- 1.3.1: tekrar dene ---------- */
+.retry-row { align-self: center; display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }

@@ -150,11 +150,23 @@
   const QUICK_ONBOARD = ['Tanışalım', 'Programımı hazırla'];
   // Bu mesajlar birden fazla yapay zekâ varsa otomatik tartışılır.
   const AUTO_DEBATE = ['Programımı hazırla'];
+  const WAIT_LIMIT_MS = 6 * 60 * 1000; // bu süreden sonra cevap gelmemiş sayılır
+
+  // Sekme değişse de korunan sohbet durumu. Asıl kaynak sunucudaki geçmiş.
+  const chat = {
+    inFlight: false,   // bu sayfadan gönderilmiş, cevabı beklenen istek var mı
+    debate: false,     // bekleyen istek tartışma mı
+    aiCount: 0,
+    onboarding: 'devam',
+    draft: store.get('draft', ''),
+    pollTimer: null,
+    pollUntil: 0,
+  };
 
   async function renderChat() {
     view.innerHTML = `
       <div class="chat-view">
-        <div class="chat-list" id="chat-list"></div>
+        <div class="chat-list" id="chat-list"><div class="empty">Yükleniyor…</div></div>
       </div>
       <div class="composer">
         <div class="debate-hint" id="debate-hint" hidden>Tartışma açık: soru bütün yapay zekâlara gidecek</div>
@@ -166,11 +178,9 @@
           <button class="btn primary" type="submit" aria-label="Gönder"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
         </form>
       </div>`;
-    const list = $('#chat-list');
     const input = $('#chat-input');
     const form = $('#chat-form');
     const debateBtn = $('#debate-btn');
-    let aiCount = 0;
     let debateOn = false;
 
     const setDebate = (on) => {
@@ -183,72 +193,137 @@
     debateBtn.onclick = () => setDebate(!debateOn);
 
     const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
-    input.addEventListener('input', autosize);
+    input.value = chat.draft;
+    autosize();
+    input.addEventListener('input', () => { chat.draft = input.value; store.set('draft', chat.draft); autosize(); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); form.requestSubmit(); }
     });
-    form.addEventListener('submit', (e) => { e.preventDefault(); send(input.value, debateOn); });
-
-    let sending = false;
-    async function send(text, debate = false) {
-      text = text.trim();
-      if (!text || sending) return;
-      if (!debate && aiCount >= 2 && AUTO_DEBATE.includes(text)) debate = true;
-      if (aiCount < 2) debate = false;
-      sending = true;
-      $('.quick', list)?.remove();
-      input.value = '';
-      autosize();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      if (isWaiting()) { toast('Vexa önceki mesajına cevap yazıyor. Cevap gelince gönderebilirsin, yazdığın burada kalıyor.'); return; }
+      const debate = debateOn;
       setDebate(false);
-      list.insertAdjacentHTML('beforeend', bubble({ role: 'user', content: text, debate }));
-      const typing = document.createElement('div');
-      typing.className = 'typing';
-      typing.textContent = debate ? `${aiCount} yapay zekâ tartışıyor` : 'Vexa yazıyor';
-      list.appendChild(typing);
-      toBottom();
-      try {
-        const res = await api('chat.send', { text, debate });
-        typing.remove();
-        const reply = res.messages.find((m) => m.role === 'assistant');
-        list.insertAdjacentHTML('beforeend', bubble(reply));
-      } catch (e) {
-        typing.remove();
-        list.lastElementChild?.remove(); // gönderilemeyen mesajı geri al
-        list.insertAdjacentHTML('beforeend', `<div class="msg error">${md(e.message)}</div>`);
-        input.value = text;
-        autosize();
-      } finally {
-        sending = false;
-        toBottom();
-      }
-    }
+      input.value = '';
+      chat.draft = '';
+      store.set('draft', '');
+      autosize();
+      sendChat(text, debate);
+    });
 
-    try {
-      const h = await api('chat.history');
-      aiCount = h.ai_count;
-      debateBtn.hidden = aiCount < 2;
-      if (!h.messages.length) {
-        const intro = aiCount === 0
-          ? `Selam ${ownerName}! Ben Vexa. Konuşabilmem için önce **Ayarlar > Yapay zekâ** bölümünden en az bir yapay zekâ ekle.`
-          : h.onboarding !== 'bitti'
-            ? `Selam ${ownerName}! Ben Vexa. Seni her alanda geliştirmek için buradayım: iş, uyku, spor, okuma, projelerin… Önce seni biraz tanımak istiyorum. Hazırsan "Tanışalım" de.`
-            : `Selam ${ownerName}! Ne yapalım?`;
-        list.innerHTML = bubble({ role: 'assistant', content: intro });
-      } else {
-        list.innerHTML = h.messages.map(bubble).join('');
-      }
-      const chips = h.onboarding !== 'bitti' ? QUICK_ONBOARD : QUICK;
-      list.insertAdjacentHTML('beforeend', `<div class="quick">${chips.map((q) => `<button type="button">${esc(q)}</button>`).join('')}</div>`);
-      $$('.quick button', list).forEach((b) => b.addEventListener('click', () => send(b.textContent)));
-      toBottom();
-    } catch (e) {
-      list.innerHTML = `<div class="msg error">${esc(e.message)}</div>`;
-    }
+    await loadChat();
+    debateBtn.hidden = chat.aiCount < 2;
   }
+
+  let lastMessages = [];
+  const isWaiting = () => chat.inFlight || waitingOnServer(lastMessages);
+
+  /** Son mesaj cevapsız bir kullanıcı mesajıysa ve yeni gönderildiyse sunucu hâlâ çalışıyordur. */
+  function waitingOnServer(msgs) {
+    const last = msgs[msgs.length - 1];
+    return !!last && last.role === 'user' && Date.now() - new Date(last.at).getTime() < WAIT_LIMIT_MS;
+  }
+
+  /** Geçmişi sunucudan alıp çizer; cevap bekleniyorsa takip eder. */
+  async function loadChat() {
+    let h;
+    try { h = await api('chat.history'); }
+    catch (e) { const l = $('#chat-list'); if (l && current === 'chat') l.innerHTML = `<div class="msg error">${esc(e.message)}</div>`; return; }
+    chat.aiCount = h.ai_count;
+    chat.onboarding = h.onboarding;
+    lastMessages = h.messages;
+    drawChat();
+  }
+
+  function drawChat() {
+    const list = $('#chat-list');
+    if (!list || current !== 'chat') return;
+    const msgs = lastMessages;
+    let html;
+    if (!msgs.length) {
+      const intro = chat.aiCount === 0
+        ? `Selam ${ownerName}! Ben Vexa. Konuşabilmem için önce **Ayarlar > Yapay zekâ** bölümünden en az bir yapay zekâ ekle.`
+        : chat.onboarding !== 'bitti'
+          ? `Selam ${ownerName}! Ben Vexa. Seni her alanda geliştirmek için buradayım: iş, uyku, spor, okuma, projelerin… Önce seni biraz tanımak istiyorum. Hazırsan "Tanışalım" de.`
+          : `Selam ${ownerName}! Ne yapalım?`;
+      html = bubble({ role: 'assistant', content: intro });
+    } else {
+      html = msgs.map(bubble).join('');
+    }
+    const last = msgs[msgs.length - 1];
+    const waiting = isWaiting();
+    if (waiting) {
+      html += `<div class="typing">${chat.debate || (last && last.debate) ? chat.aiCount + ' yapay zekâ tartışıyor' : 'Vexa yazıyor'}</div>`;
+    } else if (last && (last.error || last.role === 'user')) {
+      html += `<div class="retry-row"><span>${last.error ? 'Cevap alınamadı.' : 'Bu mesaja cevap gelmedi.'}</span><button class="btn small" id="retry">Tekrar dene</button></div>`;
+    } else {
+      const chips = chat.onboarding !== 'bitti' ? QUICK_ONBOARD : QUICK;
+      html += `<div class="quick">${chips.map((q) => `<button type="button">${esc(q)}</button>`).join('')}</div>`;
+    }
+    list.innerHTML = html;
+    $$('.quick button', list).forEach((b) => b.addEventListener('click', () => {
+      if (isWaiting()) return;
+      sendChat(b.textContent, false);
+    }));
+    const retry = $('#retry', list);
+    if (retry) retry.onclick = () => sendChat(null, false);
+    // Sunucu bu sayfanın bilmediği bir cevabı hâlâ yazıyorsa ara ara kontrol et.
+    if (waiting && !chat.inFlight) startPolling(); else stopPolling();
+    toBottom();
+  }
+
+  /** Mesaj gönderir. text null ise son mesaj tekrar denenir. */
+  async function sendChat(text, debate) {
+    if (isWaiting()) return;
+    if (text !== null && !debate && chat.aiCount >= 2 && AUTO_DEBATE.includes(text)) debate = true;
+    if (chat.aiCount < 2) debate = false;
+    chat.inFlight = true;
+    chat.debate = debate;
+    if (text !== null) {
+      // Ekranda hemen göster; sunucu da mesajı ilk iş olarak kaydediyor.
+      lastMessages = lastMessages.concat([{ id: 'tmp', role: 'user', content: text, debate, at: new Date().toISOString() }]);
+    } else {
+      lastMessages = lastMessages.filter((m, i) => !(i === lastMessages.length - 1 && m.error));
+    }
+    drawChat();
+    try {
+      await api('chat.send', text === null ? { retry: true, debate } : { text, debate });
+    } catch (e) {
+      // Bağlantı koptuysa (uygulama arka plana alındıysa) sunucu yine de cevabı yazıyor olabilir.
+      if (current === 'chat') toast(e.message, true);
+    } finally {
+      chat.inFlight = false;
+      chat.debate = false;
+    }
+    if (current === 'chat') await loadChat();
+  }
+
+  function startPolling() {
+    if (chat.pollTimer) return;
+    chat.pollUntil = Date.now() + WAIT_LIMIT_MS;
+    chat.pollTimer = setInterval(async () => {
+      if (current !== 'chat' || document.hidden || chat.inFlight) return;
+      if (Date.now() > chat.pollUntil) { stopPolling(); return; }
+      const before = lastMessages.length;
+      await loadChat();
+      if (lastMessages.length !== before || !waitingOnServer(lastMessages)) stopPolling();
+    }, 3000);
+  }
+  function stopPolling() { clearInterval(chat.pollTimer); chat.pollTimer = null; }
+
+  // Uygulamaya geri dönünce sohbeti tazele (arkadayken gelen cevap görünsün).
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && current === 'chat' && !chat.inFlight) loadChat();
+  });
 
   function bubble(m) {
     if (m.role === 'user') {
       return `<div class="msg user">${m.debate ? '<div class="tag">Tartıştırıldı</div>' : ''}${md(m.content)}</div>`;
+    }
+    if (m.error) {
+      return `<div class="msg error">${md(m.content)}</div>`;
     }
     const acts = (m.actions || []).length
       ? `<div class="actions">${m.actions.map((a) => `<span class="chip">✓ ${esc(a)}</span>`).join('')}</div>` : '';
