@@ -674,7 +674,12 @@
       <form class="card form" id="update-form">
         <div>Kurulu sürüm: <strong>${esc(s.version)}</strong></div>
         ${s.zip ? `
-          <label>Güncelleme dosyası (.zip)<input type="file" name="file" accept=".zip,application/zip" required></label>
+          <div class="muted small">Güncelleme dosyası (.zip)</div>
+          <div class="file-pick">
+            <span class="btn">Dosya seç</span>
+            <span class="file-name" id="file-name">Seçilmedi</span>
+            <input type="file" name="file" id="upd-file" aria-label="Güncelleme dosyası seç">
+          </div>
           <label>Şifren<input type="password" name="password" autocomplete="current-password" required></label>
           <p class="muted small">Güncellemeden önce otomatik yedek alınır. Verilerin (data klasörü) değişmez. Sunucunun yükleme sınırı: ${esc(s.upload_limit)}.</p>
           <button class="btn primary" type="submit">Güncellemeyi yükle</button>
@@ -785,9 +790,17 @@
     });
 
     const uf = $('#update-form');
+    const fileInput = $('#upd-file');
+    if (fileInput) fileInput.addEventListener('change', () => {
+      const f = fileInput.files[0];
+      $('#file-name').textContent = f ? f.name : 'Seçilmedi';
+    });
     uf.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (!uf.file) return;
+      if (!fileInput) return;
+      const f = fileInput.files[0];
+      if (!f) { toast('Önce güncelleme dosyasını seç.', true); return; }
+      if (!/\.zip$/i.test(f.name)) { toast('Seçilen dosya .zip değil: ' + f.name, true); return; }
       const fd = new FormData();
       fd.append('file', uf.file.files[0]);
       fd.append('password', uf.password.value);
