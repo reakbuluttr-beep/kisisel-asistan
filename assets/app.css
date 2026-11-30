@@ -268,3 +268,5 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .sub-title { font-weight: 700; font-size: 15px; }
 .steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
 .set-sec[hidden], .set-menu[hidden] { display: none; }
+.diag { margin: 10px 0 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
+.warn-text { color: #fcd34d; font-size: 14px; }

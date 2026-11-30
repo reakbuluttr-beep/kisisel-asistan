@@ -1,3 +1,3 @@
 <?php
 defined('VEXA') || exit;
-return '1.3.2';
+return '1.3.3';

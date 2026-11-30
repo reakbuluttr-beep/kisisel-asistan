@@ -48,6 +48,7 @@ final class Instagram
 
         $found = ['followers' => [], 'following' => [], 'pending' => [], 'received' => [], 'unfollowed_by_me' => []];
         $seen = [];
+        $diag = [];
         foreach ($files as $name => $content) {
             $data = json_decode($content, true);
             if (!is_array($data)) {
@@ -58,9 +59,20 @@ final class Instagram
                 continue;
             }
             $seen[$kind] = true;
-            foreach (self::usernames($data) as $u) {
+            [$names, $st] = self::usernames($data);
+            foreach ($names as $u) {
                 $found[$kind][$u] = true;
             }
+            $d = $diag[$kind] ?? ['dosyalar' => [], 'kayit' => 0, 'atlanan' => 0, 'en_eski' => null, 'en_yeni' => null];
+            $d['dosyalar'][] = $name;
+            $d['kayit'] += $st['kayit'];
+            $d['atlanan'] += $st['atlanan'];
+            foreach (['en_eski' => 'min', 'en_yeni' => 'max'] as $k => $fn) {
+                if ($st[$k] !== null) {
+                    $d[$k] = $d[$k] === null ? $st[$k] : $fn($d[$k], $st[$k]);
+                }
+            }
+            $diag[$kind] = $d;
         }
         if (!isset($seen['followers']) && !isset($seen['following'])) {
             throw new UserError('Dosyada takipçi ya da takip listesi bulunamadı. Instagram\'dan "Takipçiler ve takip edilenler" verisini JSON biçiminde indirdiğinden emin ol.');
@@ -82,6 +94,7 @@ final class Instagram
             }
         }
         $snap['partial'] = !(isset($seen['followers']) && isset($seen['following']));
+        $snap['diag'] = $diag;
 
         $diff = null;
         if ($prev) {
@@ -120,32 +133,46 @@ final class Instagram
         };
     }
 
-    /** Instagram'ın JSON biçimlerinden kullanıcı adlarını çıkarır (eski ve yeni biçim). */
+    /**
+     * Instagram'ın JSON biçimlerinden kullanıcı adlarını çıkarır (eski ve yeni biçim).
+     * Öncelik: value alanı, sonra profil adresi, en son başlık (başlık bazen görünen isimdir).
+     * @return array{0:string[],1:array{kayit:int,atlanan:int,en_eski:?int,en_yeni:?int}}
+     */
     private static function usernames(array $data): array
     {
         // Liste ya doğrudan dizi ya da tek anahtarlı bir nesnenin içinde.
         $list = array_is_list($data) ? $data : (count($data) === 1 ? reset($data) : []);
+        $stats = ['kayit' => 0, 'atlanan' => 0, 'en_eski' => null, 'en_yeni' => null];
         if (!is_array($list)) {
-            return [];
+            return [[], $stats];
         }
         $out = [];
+        $valid = static fn($u): bool => is_string($u) && preg_match('/^[A-Za-z0-9._]{1,30}$/', $u) === 1;
         foreach ($list as $entry) {
             if (!is_array($entry)) {
                 continue;
             }
+            $stats['kayit']++;
             $sld = $entry['string_list_data'][0] ?? [];
             $u = $sld['value'] ?? null;
-            if (!is_string($u) || $u === '') {
-                $u = (isset($entry['title']) && is_string($entry['title']) && $entry['title'] !== '') ? $entry['title'] : null;
-            }
-            if ($u === null && isset($sld['href']) && preg_match('#instagram\.com/(?:_u/)?([A-Za-z0-9._]+)#', (string)$sld['href'], $m)) {
+            if (!$valid($u) && isset($sld['href']) && preg_match('#instagram\.com/(?:_u/)?([A-Za-z0-9._]+)#', (string)$sld['href'], $m)) {
                 $u = $m[1];
             }
-            if (is_string($u) && preg_match('/^[A-Za-z0-9._]{1,30}$/', $u)) {
-                $out[] = strtolower($u);
+            if (!$valid($u)) {
+                $u = $entry['title'] ?? null;
+            }
+            if (!$valid($u)) {
+                $stats['atlanan']++;
+                continue;
+            }
+            $out[] = strtolower($u);
+            $ts = isset($sld['timestamp']) && is_numeric($sld['timestamp']) ? (int)$sld['timestamp'] : null;
+            if ($ts) {
+                $stats['en_eski'] = $stats['en_eski'] === null ? $ts : min($stats['en_eski'], $ts);
+                $stats['en_yeni'] = $stats['en_yeni'] === null ? $ts : max($stats['en_yeni'], $ts);
             }
         }
-        return $out;
+        return [$out, $stats];
     }
 
     /** Ekranda gösterilecek karşılaştırma. */
@@ -165,6 +192,7 @@ final class Instagram
             'at' => $cur['at'],
             'prev_at' => $prev['at'] ?? null,
             'partial' => $cur['partial'] ?? false,
+            'diag' => $cur['diag'] ?? null,
             'counts' => ['followers' => count($followers), 'following' => count($following)],
             'lists' => [
                 'lost' => $prev ? array_values(array_diff($prev['followers'], $followers)) : null,

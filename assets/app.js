@@ -671,6 +671,28 @@
     } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
 
+  /** Dosyadan ne okunduğunu ve şüpheli durumları gösterir. */
+  function igDiag(d) {
+    const g = d.diag;
+    if (!g) return '';
+    const day = (ts) => { const x = new Date(ts * 1000); return x.getDate() + ' ' + MONTHS[x.getMonth()] + ' ' + x.getFullYear(); };
+    const row = (k, label) => g[k] ? `<li>${label}: <b>${g[k].kayit - g[k].atlanan}</b> kişi${g[k].en_eski ? ', en eskisi ' + day(g[k].en_eski) : ''}${g[k].atlanan ? ` <span class="warn-text">(${g[k].atlanan} kayıt okunamadı)</span>` : ''}</li>` : `<li>${label}: <span class="warn-text">dosyada yok</span></li>`;
+    const warns = [];
+    const f = g.followers, w = g.following;
+    if (f && w && f.en_eski && w.en_eski && f.en_eski - w.en_eski > 180 * 86400) {
+      warns.push(`Takipçi listesi ${day(f.en_eski)} tarihinden başlıyor ama takip listen ${day(w.en_eski)} tarihine kadar gidiyor. Dosya büyük ihtimalle kısıtlı bir tarih aralığıyla indirildi.`);
+    }
+    if (d.counts.following && d.lists.not_back.length > d.counts.following * 0.6) {
+      warns.push(`Geri takip etmeyen sayısı çok yüksek görünüyor. Instagram profilinde kaç takipçin yazıyor? ${d.counts.followers} kişiden çok fazlaysa dosya eksik indirilmiş demektir.`);
+    }
+    return `<details class="card howto"${warns.length ? ' open' : ''}>
+      <summary>${warns.length ? '⚠️ Sonuç eksik olabilir' : 'Dosyadan okunanlar'}</summary>
+      <ul class="diag">${row('followers', 'Takipçiler')}${row('following', 'Takip ettiklerin')}</ul>
+      ${warns.map((x) => `<p class="warn-text">${esc(x)}</p>`).join('')}
+      ${warns.length ? '<p class="muted small">Çözüm: Instagram\'dan veriyi tekrar iste ve <b>Tarih aralığı: Tüm zamanlar</b>, <b>Biçim: JSON</b> seç. Gelen yeni dosyayı buraya yükle.</p>' : ''}
+    </details>`;
+  }
+
   function drawInsta(d) {
     const fmt = (iso) => { const x = new Date(iso); return x.getDate() + ' ' + MONTHS[x.getMonth()] + ' ' + String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); };
     const upload = `
@@ -713,6 +735,7 @@
           </div>
           <p class="muted small" style="margin:10px 0 0">Son yükleme: ${esc(fmt(d.at))}${d.prev_at ? ' · Karşılaştırılan: ' + esc(fmt(d.prev_at)) : ' · İlk yükleme, "Bırakanlar" bir sonraki yüklemede çıkar'}${d.partial ? ' · Dosyada tek liste vardı, eksik liste önceki yüklemeden alındı' : ''}</p>
         </div>
+        ${igDiag(d)}
         <div class="ig-tabs">${IG_TABS.map(([k, l]) => `<button data-k="${k}" class="${k === igTab ? 'on' : ''}">${l} <small>${count(k)}</small></button>`).join('')}</div>
         <div class="card ig-list" id="ig-list"></div>
         ${upload}
