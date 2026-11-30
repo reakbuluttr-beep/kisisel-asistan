@@ -145,7 +145,10 @@
   $$('.tabbar button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 
   // ================= SOHBET =================
-  const QUICK = ['Bugün ne yapayım?', 'İşten geldim', 'Sigara isteği geldi', 'Günü kapatalım', 'Yarını planlayalım'];
+  const QUICK = ['Bugün ne yapayım?', 'İşten geldim', 'Sigara isteği geldi', 'Günü kapatalım', 'Yarını planlayalım', 'Programımı hazırla'];
+  const QUICK_ONBOARD = ['Tanışalım', 'Programımı hazırla'];
+  // Bu mesajlar birden fazla yapay zekâ varsa otomatik tartışılır.
+  const AUTO_DEBATE = ['Programımı hazırla'];
 
   async function renderChat() {
     view.innerHTML = `
@@ -153,7 +156,11 @@
         <div class="chat-list" id="chat-list"></div>
       </div>
       <div class="composer">
+        <div class="debate-hint" id="debate-hint" hidden>Tartışma açık: soru bütün yapay zekâlara gidecek</div>
         <form id="chat-form">
+          <button class="btn debate-btn" type="button" id="debate-btn" aria-pressed="false" title="Tartıştır" hidden>
+            <svg viewBox="0 0 24 24"><path d="M3 5h11v7H7l-4 3zM10 15v2h7l4 3V10h-4"/></svg>
+          </button>
           <textarea id="chat-input" rows="1" placeholder="Vexa'ya yaz…" enterkeyhint="send"></textarea>
           <button class="btn primary" type="submit" aria-label="Gönder"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
         </form>
@@ -161,37 +168,52 @@
     const list = $('#chat-list');
     const input = $('#chat-input');
     const form = $('#chat-form');
+    const debateBtn = $('#debate-btn');
+    let aiCount = 0;
+    let debateOn = false;
+
+    const setDebate = (on) => {
+      debateOn = on;
+      debateBtn.classList.toggle('on', on);
+      debateBtn.setAttribute('aria-pressed', String(on));
+      $('#debate-hint').hidden = !on;
+      input.placeholder = on ? 'Tüm yapay zekâlara sor…' : "Vexa'ya yaz…";
+    };
+    debateBtn.onclick = () => setDebate(!debateOn);
 
     const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
     input.addEventListener('input', autosize);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); form.requestSubmit(); }
     });
-    form.addEventListener('submit', (e) => { e.preventDefault(); send(input.value); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send(input.value, debateOn); });
 
     let sending = false;
-    async function send(text) {
+    async function send(text, debate = false) {
       text = text.trim();
       if (!text || sending) return;
+      if (!debate && aiCount >= 2 && AUTO_DEBATE.includes(text)) debate = true;
+      if (aiCount < 2) debate = false;
       sending = true;
       $('.quick', list)?.remove();
       input.value = '';
       autosize();
-      list.insertAdjacentHTML('beforeend', bubble({ role: 'user', content: text }));
+      setDebate(false);
+      list.insertAdjacentHTML('beforeend', bubble({ role: 'user', content: text, debate }));
       const typing = document.createElement('div');
       typing.className = 'typing';
-      typing.textContent = 'Vexa yazıyor';
+      typing.textContent = debate ? `${aiCount} yapay zekâ tartışıyor` : 'Vexa yazıyor';
       list.appendChild(typing);
       toBottom();
       try {
-        const res = await api('chat.send', { text });
+        const res = await api('chat.send', { text, debate });
         typing.remove();
         const reply = res.messages.find((m) => m.role === 'assistant');
         list.insertAdjacentHTML('beforeend', bubble(reply));
       } catch (e) {
         typing.remove();
         list.lastElementChild?.remove(); // gönderilemeyen mesajı geri al
-        list.insertAdjacentHTML('beforeend', `<div class="msg error">${esc(e.message)}</div>`);
+        list.insertAdjacentHTML('beforeend', `<div class="msg error">${md(e.message)}</div>`);
         input.value = text;
         autosize();
       } finally {
@@ -201,13 +223,21 @@
     }
 
     try {
-      const { messages } = await api('chat.history');
-      if (!messages.length) {
-        list.innerHTML = bubble({ role: 'assistant', content: `Selam ${ownerName}! Ben Vexa. Gününü toparlamak, planlarını ve alışkanlıklarını takip etmek için buradayım. Ne yapalım?` });
+      const h = await api('chat.history');
+      aiCount = h.ai_count;
+      debateBtn.hidden = aiCount < 2;
+      if (!h.messages.length) {
+        const intro = aiCount === 0
+          ? `Selam ${ownerName}! Ben Vexa. Konuşabilmem için önce **Ayarlar > Yapay zekâ** bölümünden en az bir yapay zekâ ekle.`
+          : h.onboarding !== 'bitti'
+            ? `Selam ${ownerName}! Ben Vexa. Seni her alanda geliştirmek için buradayım: iş, uyku, spor, okuma, projelerin… Önce seni biraz tanımak istiyorum. Hazırsan "Tanışalım" de.`
+            : `Selam ${ownerName}! Ne yapalım?`;
+        list.innerHTML = bubble({ role: 'assistant', content: intro });
       } else {
-        list.innerHTML = messages.map(bubble).join('');
+        list.innerHTML = h.messages.map(bubble).join('');
       }
-      list.insertAdjacentHTML('beforeend', `<div class="quick">${QUICK.map((q) => `<button type="button">${esc(q)}</button>`).join('')}</div>`);
+      const chips = h.onboarding !== 'bitti' ? QUICK_ONBOARD : QUICK;
+      list.insertAdjacentHTML('beforeend', `<div class="quick">${chips.map((q) => `<button type="button">${esc(q)}</button>`).join('')}</div>`);
       $$('.quick button', list).forEach((b) => b.addEventListener('click', () => send(b.textContent)));
       toBottom();
     } catch (e) {
@@ -216,9 +246,18 @@
   }
 
   function bubble(m) {
+    if (m.role === 'user') {
+      return `<div class="msg user">${m.debate ? '<div class="tag">Tartıştırıldı</div>' : ''}${md(m.content)}</div>`;
+    }
     const acts = (m.actions || []).length
       ? `<div class="actions">${m.actions.map((a) => `<span class="chip">✓ ${esc(a)}</span>`).join('')}</div>` : '';
-    return `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}">${m.role === 'user' ? md(m.content) : md(m.content) + acts}</div>`;
+    const ops = (m.opinions || []).length
+      ? `<details class="opinions"><summary>${m.opinions.length} yapay zekânın görüşü</summary>${m.opinions.map((o) => `
+          <div class="opinion"><div class="who">${esc(o.ad)} <span>${esc(o.model)}</span></div>
+          ${o.error ? `<div class="err">${esc(o.error)}</div>` : md(o.text)}</div>`).join('')}</details>` : '';
+    const notes = (m.notes || []).map((n) => `<div class="note">${esc(n)}</div>`).join('');
+    const meta = m.provider ? `<div class="meta-line">${esc(m.provider)}</div>` : '';
+    return `<div class="msg assistant">${md(m.content)}${acts}${ops}${notes}${meta}</div>`;
   }
 
   function toBottom() { requestAnimationFrame(() => { view.scrollTop = view.scrollHeight; }); }
@@ -244,8 +283,12 @@
           <div class="label"><strong>${rel || esc(longDate(d.date))}</strong><span>${rel ? esc(longDate(d.date)) : ''}</span></div>
           <button class="btn small" id="next" aria-label="Sonraki gün">›</button>
         </div>
-        ${d.date !== d.today ? '<div class="row" style="justify-content:center;margin-bottom:10px"><button class="btn small ghost" id="today">Bugüne dön</button></div>' : ''}
+        <div class="row" style="justify-content:center;margin-bottom:6px">
+          ${d.date !== d.today ? '<button class="btn small ghost" id="today">Bugüne dön</button>' : ''}
+          <button class="btn small ghost" id="week">Haftalık program</button>
+        </div>
         ${d.overdue.length ? `<div class="section-title">Sonucu bildirilmemiş</div><div class="stack">${d.overdue.map((i) => itemRow(i, true)).join('')}</div>` : ''}
+        ${d.program.length ? `<div class="section-title">Program</div><div class="stack">${d.program.map(blockRow).join('')}</div>` : ''}
         <div class="section-title">${{ Bugün: 'Bugünün planı', Yarın: 'Yarının planı', Dün: 'Dünün planı' }[rel] || 'Günün planı'}</div>
         <div class="stack">${d.items.length ? d.items.map((i) => itemRow(i)).join('') : '<div class="empty">Bu gün için plan yok.</div>'}</div>
         ${d.undated.length ? `<div class="section-title">Tarihsiz işler</div><div class="stack">${d.undated.map((i) => itemRow(i)).join('')}</div>` : ''}
@@ -255,8 +298,9 @@
     $('#prev').onclick = () => { planDate = addDays(d.date, -1); renderPlan(); };
     $('#next').onclick = () => { planDate = addDays(d.date, 1); renderPlan(); };
     if ($('#today')) $('#today').onclick = () => { planDate = null; renderPlan(); };
+    $('#week').onclick = () => weekSheet();
     $('#add-item').onclick = () => itemSheet({ tarih: d.date });
-    $$('.item').forEach((el) => {
+    $$('.item[data-id]').forEach((el) => {
       const it = all.find((x) => x.id === el.dataset.id);
       el.addEventListener('click', (e) => {
         if (e.target.closest('.status-dot')) return;
@@ -266,6 +310,114 @@
         await api('item.save', { id: it.id, durum: it.durum === 'tamam' ? 'acik' : 'tamam' });
         renderPlan();
       }));
+    });
+    $$('.item[data-block]').forEach((el) => {
+      const b = d.program.find((x) => x.id === el.dataset.block);
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.status-dot')) return;
+        blockSheet(b, d.date);
+      });
+      $('.status-dot', el).addEventListener('click', () => busy(null, async () => {
+        await api('program.mark', { id: b.id, date: d.date, durum: b.durum === 'tamam' ? 'acik' : 'tamam' });
+        renderPlan();
+      }));
+    });
+  }
+
+  const daysLabel = (g) => {
+    const j = g.join(',');
+    if (j === '1,2,3,4,5,6,7') return 'Her gün';
+    if (j === '1,2,3,4,5') return 'Hafta içi';
+    if (j === '6,7') return 'Hafta sonu';
+    return g.map((x) => DAY_SHORT[x]).join(', ');
+  };
+  const DAY_SHORT = { 1: 'Pzt', 2: 'Sal', 3: 'Çar', 4: 'Per', 5: 'Cum', 6: 'Cmt', 7: 'Paz' };
+
+  function blockRow(b) {
+    const meta = [b.sure_dk ? b.sure_dk + ' dk' : '', b.durum === 'kismen' || b.durum === 'yapilmadi' ? STATUS[b.durum] : '', b.not]
+      .filter(Boolean).map(esc).join(' · ');
+    return `<div class="item block ${b.durum}" data-block="${esc(b.id)}">
+      <button class="status-dot ${b.durum}" aria-label="Tamamlandı olarak işaretle">${STATUS_MARK[b.durum]}</button>
+      <div class="time">${esc(b.saat || '')}</div>
+      <div class="body"><div class="title">${esc(b.baslik)}<span class="badge alan">${esc(b.alan)}</span></div>
+      ${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+    </div>`;
+  }
+
+  /** Bir program bloğu: o günkü sonucu ve bloğun kendisini düzenleme. */
+  function blockSheet(b, date) {
+    const isNew = !b.id;
+    const v = Object.assign({ baslik: '', alan: 'genel', gunler: [], saat: '', sure_dk: '', not: '', durum: 'acik' }, b);
+    openSheet(`
+      <h2>${isNew ? 'Programa blok ekle' : esc(v.baslik)}</h2>
+      ${!isNew && date ? `
+        <div class="section-title" style="margin-top:0">${esc(longDate(date))} sonucu</div>
+        <div class="seg" data-name="durum" id="mark-seg">${Object.entries(STATUS).map(([k, l]) => `<button type="button" data-v="${k}" class="${v.durum === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="section-title">Bloğu düzenle</div>` : ''}
+      <form class="form" id="block-form">
+        <label>Başlık<input type="text" name="baslik" value="${esc(v.baslik)}" maxlength="120" placeholder="Ör: Koşu, Kitap (20 sayfa), Uygulama geliştirme" required></label>
+        <div class="days-pick" id="days">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-d="${n}" class="${v.gunler.includes(n) ? 'on' : ''}">${DAY_SHORT[n]}</button>`).join('')}</div>
+        <div class="row">
+          <label class="grow">Saat<input type="time" name="saat" value="${esc(v.saat || '')}"></label>
+          <label class="grow">Süre (dk)<input type="number" name="sure_dk" min="0" max="1440" inputmode="numeric" value="${esc(v.sure_dk ?? '')}"></label>
+        </div>
+        <label>Alan<input type="text" name="alan" maxlength="30" value="${esc(v.alan)}" placeholder="spor, kitap, proje, uyku…"></label>
+        <label>Not<input type="text" name="not" maxlength="300" value="${esc(v.not)}"></label>
+        <div class="row">
+          ${isNew ? '' : '<button type="button" class="btn danger" id="del">Kaldır</button>'}
+          <button type="button" class="btn ghost grow" id="cancel">Vazgeç</button>
+          <button type="submit" class="btn primary grow">Kaydet</button>
+        </div>
+      </form>`, (body) => {
+      $$('#days button', body).forEach((x) => { x.onclick = () => x.classList.toggle('on'); });
+      const seg = $('#mark-seg', body);
+      if (seg) {
+        bindSegs(body);
+        seg.addEventListener('change', () => busy(null, async () => {
+          await api('program.mark', { id: b.id, date, durum: segVal(body, 'durum') });
+          closeSheet(); if (current === 'plan') renderPlan();
+        }));
+      }
+      $('#cancel', body).onclick = closeSheet;
+      $('#block-form', body).addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const data = { baslik: f.baslik.value, alan: f.alan.value, saat: f.saat.value, sure_dk: f.sure_dk.value, not: f.not.value,
+          gunler: $$('#days button.on', body).map((x) => Number(x.dataset.d)) };
+        if (!isNew) data.id = b.id;
+        busy($('button[type=submit]', f), async () => {
+          await api('program.save', data);
+          closeSheet(); if (current === 'plan') renderPlan();
+        });
+      });
+      if (!isNew) $('#del', body).onclick = (e) => {
+        if (!confirm(`"${b.baslik}" programdan kaldırılsın mı?`)) return;
+        busy(e.target, async () => { await api('program.delete', { id: b.id }); closeSheet(); if (current === 'plan') renderPlan(); });
+      };
+    });
+  }
+
+  /** Haftanın tamamı, gün gün. */
+  async function weekSheet() {
+    let p;
+    try { p = (await api('program')).program; } catch (e) { toast(e.message, true); return; }
+    const days = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ n, list: p.filter((b) => b.gunler.includes(n)) }));
+    const names = { 1: 'Pazartesi', 2: 'Salı', 3: 'Çarşamba', 4: 'Perşembe', 5: 'Cuma', 6: 'Cumartesi', 7: 'Pazar' };
+    openSheet(`
+      <h2>Haftalık program</h2>
+      ${p.length ? days.map((d) => `<div class="week-day"><h3>${names[d.n]}</h3>${d.list.length
+        ? `<div class="stack">${d.list.map((b) => `<div class="item block" data-wb="${esc(b.id)}"><div class="time">${esc(b.saat || '')}</div>
+            <div class="body"><div class="title">${esc(b.baslik)}<span class="badge alan">${esc(b.alan)}</span></div>
+            <div class="meta">${esc([b.sure_dk ? b.sure_dk + ' dk' : '', daysLabel(b.gunler)].filter(Boolean).join(' · '))}</div></div></div>`).join('')}</div>`
+        : '<div class="muted small">Boş</div>'}</div>`).join('')
+        : '<p class="muted">Henüz program yok. Sohbette "Programımı hazırla" de, Vexa senin için hazırlasın. Ya da kendin ekle.</p>'}
+      <div class="row" style="margin-top:16px">
+        <button type="button" class="btn ghost grow" id="close">Kapat</button>
+        <button type="button" class="btn primary grow" id="add-block">+ Blok ekle</button>
+      </div>`, (body) => {
+      $('#close', body).onclick = closeSheet;
+      $('#add-block', body).onclick = () => blockSheet({});
+      $$('[data-wb]', body).forEach((el) => { el.onclick = () => blockSheet(p.find((b) => b.id === el.dataset.wb), null); });
     });
   }
 
@@ -487,12 +639,26 @@
   }
 
   function drawSettings(s) {
-    let selected = s.provider || s.providers[0].id;
+    const byId = (id) => s.providers.find((x) => x.id === id);
+    const chain = s.chain.filter((id) => byId(id));
+    let selected = chain[0] || 'gemini';
     view.innerHTML = `<div>
-      <div class="section-title" style="margin-top:0">Yapay zekâ</div>
+      <div class="section-title" style="margin-top:0">Kullanılan yapay zekâlar</div>
+      <div class="card stack">
+        <p class="muted small" style="margin:0">Vexa önce 1. sıradakini kullanır. O hata verirse ya da hakkı biterse sıradakine geçer. İki veya daha fazlası varsa sohbette "Tartıştır" düğmesi çıkar.</p>
+        <div class="chain">${chain.length ? chain.map((id, i) => `
+          <div class="chain-row" data-id="${id}">
+            <span class="n">${i + 1}</span>
+            <span class="grow">${esc(byId(id).ad)} <small>${esc(byId(id).model || 'model seçilmedi')}</small></span>
+            ${i > 0 ? '<button class="btn small" data-up aria-label="Yukarı taşı">↑</button>' : ''}
+            <button class="btn small" data-rm aria-label="Listeden çıkar">✕</button>
+          </div>`).join('') : '<div class="muted small">Henüz yapay zekâ eklenmedi. Aşağıdan ekle.</div>'}</div>
+      </div>
+
+      <div class="section-title">Yapay zekâ ekle / düzenle</div>
       <div class="card form" id="ai-card">
         <label>Sağlayıcı
-          <select name="provider">${s.providers.map((p) => `<option value="${p.id}">${esc(p.ad)}${p.key_set ? ' ✓' : ''}</option>`).join('')}</select>
+          <select name="provider">${s.providers.map((p) => `<option value="${p.id}">${esc(p.ad)}${chain.includes(p.id) ? ' (listede)' : p.key_set ? ' ✓' : ''}</option>`).join('')}</select>
         </label>
         <div id="ai-fields"></div>
       </div>
@@ -525,17 +691,29 @@
 
       <div class="section-title">Diğer</div>
       <div class="card stack">
+        <button class="btn" id="restart-onboarding">Tanışmayı yeniden başlat</button>
         <button class="btn" id="clear-chat">Sohbet geçmişini temizle</button>
         <button class="btn danger" id="logout">Çıkış yap</button>
       </div>
       <p class="muted small" style="text-align:center;margin-top:18px">Vexa Asistan ${esc(s.version)}</p>
     </div>`;
 
+    // Sıralama: yukarı taşı / listeden çıkar
+    const saveChain = (ids) => busy(null, async () => { Object.assign(s, await api('ai.chain', { chain: ids })); drawSettings(s); });
+    $$('.chain-row').forEach((row) => {
+      const id = row.dataset.id;
+      const i = chain.indexOf(id);
+      const up = $('[data-up]', row);
+      if (up) up.onclick = () => { const c = chain.slice(); [c[i - 1], c[i]] = [c[i], c[i - 1]]; saveChain(c); };
+      $('[data-rm]', row).onclick = () => saveChain(chain.filter((x) => x !== id));
+    });
+
     const providerSel = $('select[name=provider]');
     providerSel.value = selected;
     const drawAi = () => {
       selected = providerSel.value;
-      const p = s.providers.find((x) => x.id === selected);
+      const p = byId(selected);
+      const inChain = chain.includes(selected);
       $('#ai-fields').innerHTML = `
         <div class="form">
           ${selected === 'custom' ? `<label>API adresi<input type="url" name="custom_base" placeholder="https://…/v1" value="${esc(s.custom_base)}"></label>` : ''}
@@ -547,7 +725,7 @@
             <datalist id="model-list"></datalist>
           </label>
           <div class="row">
-            <button type="button" class="btn primary grow" id="save-ai">Kaydet ve kullan</button>
+            <button type="button" class="btn primary grow" id="save-ai">${inChain ? 'Kaydet' : 'Kaydet ve listeye ekle'}</button>
             <button type="button" class="btn grow" id="test-ai">Bağlantıyı test et</button>
           </div>
           ${p.key_set ? '<button type="button" class="btn ghost small" id="del-key">Bu sağlayıcının anahtarını sil</button>' : ''}
@@ -561,13 +739,18 @@
         if (base) d.custom_base = base.value.trim();
         return d;
       };
-      const save = async () => { const ns = await api('settings.save', collect()); Object.assign(s, ns); };
-      $('#save-ai').onclick = (e) => busy(e.target, async () => { await save(); toast('Kaydedildi. Vexa artık ' + p.ad + ' kullanıyor.'); drawSettings(s); });
+      const save = async (use = false) => { const ns = await api('settings.save', Object.assign(collect(), use ? { use: 1 } : {})); Object.assign(s, ns); };
+      $('#save-ai').onclick = (e) => busy(e.target, async () => {
+        await save(true);
+        if (!byId(selected).key_set) { toast('Kaydedildi, ama listeye eklemek için API anahtarı gerekiyor.', true); return; }
+        toast(inChain ? 'Kaydedildi.' : p.ad + ' listeye eklendi.');
+        drawSettings(s);
+      });
       $('#test-ai').onclick = (e) => busy(e.target, async () => {
         await save();
         e.target.textContent = 'Test ediliyor…';
         try {
-          const r = await api('ai.test');
+          const r = await api('ai.test', { provider: selected });
           toast('Bağlantı çalışıyor ✓ Yanıt: ' + r.reply);
         } finally { e.target.textContent = 'Bağlantıyı test et'; }
       });
@@ -586,6 +769,11 @@
     };
     providerSel.onchange = drawAi;
     drawAi();
+
+    $('#restart-onboarding').onclick = (e) => {
+      if (!confirm('Vexa seni tekrar tanımak için sorular sorsun mu? Hafızadaki bilgiler silinmez.')) return;
+      busy(e.target, async () => { await api('onboarding.restart'); toast('Tamam. Sohbete geçip "Tanışalım" de.'); });
+    };
 
     $('#profile-form').addEventListener('submit', (e) => {
       e.preventDefault();

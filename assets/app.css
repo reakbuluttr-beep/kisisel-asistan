@@ -183,6 +183,36 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .toast.err { background: #2a1618; border-color: #4b2323; color: #fca5a5; }
 .toast[hidden] { display: none; }
 
+/* ---------- 1.1: tartışma, yapay zekâ bilgisi, program ---------- */
+.debate-btn { border-radius: 50%; width: 44px; height: 44px; padding: 0; flex: none; }
+.composer .debate-btn svg { stroke: var(--muted); }
+.debate-btn.on { background: #3a1d2c; border-color: var(--accent-2); }
+.composer .debate-btn.on svg { stroke: #f9a8d4; }
+.debate-hint { max-width: 680px; margin: 0 auto 6px; font-size: 12px; color: #f9a8d4; }
+.debate-hint[hidden] { display: none; }
+.msg .tag { font-size: 11px; opacity: .85; margin-bottom: 2px; font-weight: 600; }
+.meta-line { margin-top: 8px; font-size: 11px; color: var(--muted); }
+.msg .note { margin-top: 6px; font-size: 12px; color: var(--warn); }
+.opinions { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.opinions summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
+.opinion { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--bg); font-size: 14px; }
+.opinion .who { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.opinion .who span { font-weight: 400; color: var(--muted); font-size: 12px; }
+.opinion .err { color: #fca5a5; font-size: 13px; }
+.item.block { border-left: 3px solid var(--accent); }
+.badge.alan { background: #3a2410; color: #fdba74; }
+.days-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.days-pick button { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 9px 0; font-size: 13px; cursor: pointer; color: var(--muted); }
+.days-pick button.on { background: var(--surface-2); color: var(--text); border-color: var(--accent); font-weight: 600; }
+.week-day { margin-top: 12px; }
+.week-day h3 { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.chain { display: grid; gap: 6px; }
+.chain-row { display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.chain-row .n { width: 22px; height: 22px; border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.chain-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-row .grow small { color: var(--muted); }
+.chain-row .btn { min-height: 34px; padding: 4px 10px; }
+
 @media (min-width: 700px) {
   .msg { max-width: 72%; }
 }

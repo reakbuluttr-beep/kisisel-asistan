@@ -330,6 +330,198 @@ final class Data
         });
     }
 
+    // ---------- Haftalık program ----------
+
+    public const DAY_SHORT = [1 => 'Pzt', 2 => 'Sal', 3 => 'Çar', 4 => 'Per', 5 => 'Cum', 6 => 'Cmt', 7 => 'Paz'];
+    public const BLOCK_STATUS = ['acik', 'tamam', 'kismen', 'yapilmadi'];
+
+    public static function program(): array
+    {
+        $list = array_values(array_filter(Store::read('program'), static fn($b) => $b['aktif']));
+        usort($list, static fn($a, $b) => [$a['saat'] ?? '99:99', $a['created_at']] <=> [$b['saat'] ?? '99:99', $b['created_at']]);
+        return $list;
+    }
+
+    /** Verilen tarihin haftanın gününe düşen bloklar, o günkü durumlarıyla. */
+    public static function programFor(string $date): array
+    {
+        $dow = (int)(new \DateTimeImmutable($date))->format('N');
+        $marks = Store::read('program_marks');
+        $out = [];
+        foreach (self::program() as $b) {
+            if (in_array($dow, $b['gunler'], true)) {
+                $b['durum'] = $marks[$b['id'] . '_' . $date]['durum'] ?? 'acik';
+                $b['tarih'] = $date;
+                $out[] = $b;
+            }
+        }
+        return $out;
+    }
+
+    public static function saveBlock(array $in, ?string $id = null): array
+    {
+        return Store::update('program', static function (array &$list) use ($in, $id): array {
+            $idx = null;
+            if ($id !== null) {
+                foreach ($list as $k => $b) {
+                    if ($b['id'] === $id) {
+                        $idx = $k;
+                        break;
+                    }
+                }
+                if ($idx === null) {
+                    throw new UserError('Program bloğu bulunamadı.');
+                }
+            }
+            $b = $idx !== null ? $list[$idx] : [
+                'id' => new_id(),
+                'baslik' => '',
+                'alan' => 'genel',
+                'gunler' => [],
+                'saat' => null,
+                'sure_dk' => null,
+                'not' => '',
+                'aktif' => true,
+                'created_at' => now()->format('c'),
+            ];
+            if (array_key_exists('baslik', $in)) {
+                $b['baslik'] = str_limit((string)$in['baslik'], 120);
+            }
+            if (array_key_exists('alan', $in)) {
+                $b['alan'] = str_limit((string)$in['alan'], 30) ?: 'genel';
+            }
+            if (array_key_exists('gunler', $in)) {
+                $b['gunler'] = self::parseDays($in['gunler']);
+            }
+            if (array_key_exists('saat', $in)) {
+                $s = $in['saat'] === '' ? null : $in['saat'];
+                if ($s !== null && !valid_time($s)) {
+                    throw new UserError('Saat SS:DD biçiminde olmalı.');
+                }
+                $b['saat'] = $s;
+            }
+            if (array_key_exists('sure_dk', $in)) {
+                $d = $in['sure_dk'];
+                $b['sure_dk'] = ($d === null || $d === '') ? null : max(0, min(1440, (int)$d));
+            }
+            if (array_key_exists('not', $in)) {
+                $b['not'] = str_limit((string)$in['not'], 300);
+            }
+            if ($b['baslik'] === '') {
+                throw new UserError('Program bloğunun başlığı boş olamaz.');
+            }
+            if (!$b['gunler']) {
+                throw new UserError('Program bloğu için en az bir gün seç.');
+            }
+            $b['updated_at'] = now()->format('c');
+            if ($idx !== null) {
+                $list[$idx] = $b;
+            } else {
+                $list[] = $b;
+            }
+            return $b;
+        });
+    }
+
+    /** [1,3,5], "1,3,5", ["Pzt","Çar"] veya "her gün" kabul eder. */
+    public static function parseDays(mixed $v): array
+    {
+        $names = ['pzt' => 1, 'pazartesi' => 1, 'sal' => 2, 'salı' => 2, 'çar' => 3, 'çarşamba' => 3, 'per' => 4, 'perşembe' => 4,
+            'cum' => 5, 'cuma' => 5, 'cmt' => 6, 'cumartesi' => 6, 'paz' => 7, 'pazar' => 7];
+        if (is_string($v)) {
+            $low = mb_strtolower(trim($v));
+            if (in_array($low, ['her gün', 'hergün', 'hepsi', 'günlük'], true)) {
+                return [1, 2, 3, 4, 5, 6, 7];
+            }
+            if ($low === 'hafta içi') {
+                return [1, 2, 3, 4, 5];
+            }
+            if ($low === 'hafta sonu') {
+                return [6, 7];
+            }
+            $v = preg_split('/[\s,]+/', $low, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+        $out = [];
+        foreach ((array)$v as $d) {
+            if (is_numeric($d) && (int)$d >= 1 && (int)$d <= 7) {
+                $out[] = (int)$d;
+            } elseif (is_string($d) && isset($names[mb_strtolower(trim($d))])) {
+                $out[] = $names[mb_strtolower(trim($d))];
+            } else {
+                throw new UserError('Günler 1 (Pazartesi) ile 7 (Pazar) arası sayılar olmalı.');
+            }
+        }
+        $out = array_values(array_unique($out));
+        sort($out);
+        return $out;
+    }
+
+    public static function deleteBlock(string $id): array
+    {
+        return Store::update('program', static function (array &$list) use ($id): array {
+            foreach ($list as $k => $b) {
+                if ($b['id'] === $id) {
+                    $list[$k]['aktif'] = false; // geçmiş kayıtlar anlamını korusun
+                    $list[$k]['updated_at'] = now()->format('c');
+                    return $list[$k];
+                }
+            }
+            throw new UserError('Program bloğu bulunamadı.');
+        });
+    }
+
+    public static function markBlock(string $id, string $date, string $status, ?string $note = null): array
+    {
+        if (!valid_date($date)) {
+            throw new UserError('Tarih YYYY-AA-GG biçiminde olmalı.');
+        }
+        if (!in_array($status, self::BLOCK_STATUS, true)) {
+            throw new UserError('Geçersiz durum. Olabilecekler: ' . implode(', ', self::BLOCK_STATUS));
+        }
+        $block = null;
+        foreach (Store::read('program') as $b) {
+            if ($b['id'] === $id) {
+                $block = $b;
+            }
+        }
+        if ($block === null) {
+            throw new UserError('Program bloğu bulunamadı.');
+        }
+        Store::update('program_marks', static function (array &$marks) use ($id, $date, $status, $note): void {
+            $key = $id . '_' . $date;
+            if ($status === 'acik') {
+                unset($marks[$key]);
+                return;
+            }
+            $marks[$key] = ['durum' => $status, 'not' => $note !== null ? str_limit($note, 300) : ($marks[$key]['not'] ?? ''),
+                'updated_at' => now()->format('c')];
+            // 120 günden eski işaretleri temizle
+            $cut = now()->modify('-120 days')->format('Y-m-d');
+            foreach (array_keys($marks) as $k) {
+                if (substr($k, -10) < $cut) {
+                    unset($marks[$k]);
+                }
+            }
+        });
+        $block['durum'] = $status;
+        $block['tarih'] = $date;
+        return $block;
+    }
+
+    public static function daysLabel(array $days): string
+    {
+        if ($days === [1, 2, 3, 4, 5, 6, 7]) {
+            return 'Her gün';
+        }
+        if ($days === [1, 2, 3, 4, 5]) {
+            return 'Hafta içi';
+        }
+        if ($days === [6, 7]) {
+            return 'Hafta sonu';
+        }
+        return implode(', ', array_map(static fn($d) => self::DAY_SHORT[$d], $days));
+    }
+
     // ---------- Sohbet geçmişi ----------
 
     public static function messages(int $limit = 100): array

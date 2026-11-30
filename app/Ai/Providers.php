@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Vexa\Ai;
 
+use Vexa\Context;
 use Vexa\Store;
+use Vexa\Tools;
 use Vexa\UserError;
 
 defined('VEXA') || exit;
@@ -14,11 +16,11 @@ final class Providers
     public static function all(): array
     {
         return [
-            'claude' => ['ad' => 'Claude (Anthropic)', 'type' => 'anthropic', 'base' => 'https://api.anthropic.com/v1',
+            'claude' => ['ad' => 'Claude', 'type' => 'anthropic', 'base' => 'https://api.anthropic.com/v1',
                 'model' => 'claude-opus-5-5', 'anahtar_adresi' => 'console.anthropic.com'],
-            'gemini' => ['ad' => 'Google Gemini', 'type' => 'openai', 'base' => 'https://generativelanguage.googleapis.com/v1beta/openai',
+            'gemini' => ['ad' => 'Gemini', 'type' => 'openai', 'base' => 'https://generativelanguage.googleapis.com/v1beta/openai',
                 'model' => '', 'anahtar_adresi' => 'aistudio.google.com'],
-            'grok' => ['ad' => 'Grok (xAI)', 'type' => 'openai', 'base' => 'https://api.x.ai/v1',
+            'grok' => ['ad' => 'Grok', 'type' => 'openai', 'base' => 'https://api.x.ai/v1',
                 'model' => '', 'anahtar_adresi' => 'console.x.ai'],
             'groq' => ['ad' => 'Groq', 'type' => 'openai', 'base' => 'https://api.groq.com/openai/v1',
                 'model' => '', 'anahtar_adresi' => 'console.groq.com'],
@@ -28,20 +30,19 @@ final class Providers
                 'model' => '', 'anahtar_adresi' => 'openrouter.ai/keys'],
             'nvidia' => ['ad' => 'NVIDIA', 'type' => 'openai', 'base' => 'https://integrate.api.nvidia.com/v1',
                 'model' => '', 'anahtar_adresi' => 'build.nvidia.com'],
-            'custom' => ['ad' => 'Özel (OpenAI uyumlu adres)', 'type' => 'openai', 'base' => '',
+            'custom' => ['ad' => 'Özel adres', 'type' => 'openai', 'base' => '',
                 'model' => '', 'anahtar_adresi' => ''],
         ];
     }
 
-    /** Ayarlardan seçili ya da verilen sağlayıcının tam yapılandırması. */
-    public static function resolve(?string $id = null): array
+    /** Sağlayıcının tam yapılandırması; eksikse neyin eksik olduğunu söyleyen hata. */
+    public static function resolve(string $id, ?array $cfg = null): array
     {
-        $cfg = Store::read('config');
+        $cfg ??= Store::read('config');
         $ai = $cfg['ai'] ?? [];
-        $id ??= $ai['provider'] ?? '';
         $all = self::all();
         if (!isset($all[$id])) {
-            throw new UserError('Ayarlar > Yapay zekâ bölümünden bir sağlayıcı seç.');
+            throw new UserError('Bilinmeyen sağlayıcı.');
         }
         $p = $all[$id];
         $p['id'] = $id;
@@ -58,12 +59,27 @@ final class Providers
             throw new UserError('Özel sağlayıcı için API adresi girilmemiş.');
         }
         if ($p['key'] === '') {
-            throw new UserError($p['ad'] . ' için API anahtarı girilmemiş (Ayarlar > Yapay zekâ).');
+            throw new UserError($p['ad'] . ' için API anahtarı girilmemiş.');
         }
         if ($p['model'] === '') {
-            throw new UserError($p['ad'] . ' için model seçilmemiş (Ayarlar > Yapay zekâ > Modelleri getir).');
+            throw new UserError($p['ad'] . ' için model seçilmemiş.');
         }
         return $p;
+    }
+
+    /** Ayarlardaki sıraya göre kullanılabilir sağlayıcılar. */
+    public static function chain(): array
+    {
+        $cfg = Store::read('config');
+        $out = [];
+        foreach ($cfg['ai']['chain'] ?? [] as $id) {
+            try {
+                $out[] = self::resolve((string)$id, $cfg);
+            } catch (UserError) {
+                // eksik ayarlı sağlayıcı atlanır
+            }
+        }
+        return $out;
     }
 
     /** Sağlayıcının model listesi. */
@@ -102,28 +118,119 @@ final class Providers
     }
 
     /**
-     * Sohbet turu: modeli araçlarla çalıştırır, araç çağrılarını yürütür.
-     * @return array{text:string, actions:string[]}
+     * Sohbet turu. Sıradaki ilk yapay zekâ cevap verir; hata verirse bir sonrakine geçilir.
+     * $debate true ise önce bütün aktif yapay zekâların görüşü alınır.
+     * @return array{text:string, actions:string[], provider:string, notes:string[], opinions:array}
      */
-    public static function chat(array $history): array
+    public static function chat(array $history, bool $debate = false): array
     {
-        $p = self::resolve();
-        $system = \Vexa\Context::systemParts();
+        $chain = self::chain();
+        if (!$chain) {
+            throw new UserError('Ayarlar > Yapay zekâ bölümünden en az bir yapay zekâ ekle (anahtar ve model ile).');
+        }
+        $system = Context::systemParts();
+        $opinions = [];
+        $notes = [];
+        if ($debate) {
+            if (count($chain) < 2) {
+                $notes[] = 'Tartışma için en az 2 yapay zekâ aktif olmalı; tek yapay zekâ cevap verdi.';
+            } else {
+                $opinions = self::collectOpinions($chain, $system, $history);
+                $system[1] .= "\n\n" . self::debateBrief($opinions);
+            }
+        }
+        $res = self::withFallback($chain, $system, $history);
+        $res['notes'] = array_merge($notes, $res['notes']);
+        $res['opinions'] = $opinions;
+        return $res;
+    }
+
+    private static function withFallback(array $chain, array $system, array $history): array
+    {
         $actions = [];
         $exec = static function (string $name, array $args) use (&$actions): array {
-            return \Vexa\Tools::run($name, $args, $actions);
+            return Tools::run($name, $args, $actions);
         };
-        $tools = \Vexa\Tools::definitions();
-        $text = $p['type'] === 'anthropic'
-            ? Anthropic::run($p, $system, $history, $tools, $exec)
-            : OpenAiCompat::run($p, $system, $history, $tools, $exec);
-        return ['text' => $text, 'actions' => $actions];
+        $tools = Tools::definitions();
+        $failed = [];
+        foreach ($chain as $p) {
+            $sys = $system;
+            if ($actions) {
+                // Önceki deneme araç çalıştırıp yarıda kaldıysa aynı işi tekrarlamasın.
+                $sys[1] .= "\n\n## Not\nÖnceki bir yapay zekâ denemesi yarıda kaldı ama şu işlemler zaten yapıldı, tekrarlama: "
+                    . implode('; ', $actions);
+            }
+            try {
+                $text = $p['type'] === 'anthropic'
+                    ? Anthropic::run($p, $sys, $history, $tools, $exec)
+                    : OpenAiCompat::run($p, $sys, $history, $tools, $exec);
+                $notes = array_map(static fn($f) => $f . ' Sıradaki yapay zekâya geçildi.', $failed);
+                return ['text' => $text, 'actions' => $actions, 'provider' => $p['ad'] . ' · ' . $p['model'], 'notes' => $notes];
+            } catch (UserError $e) {
+                $failed[] = $p['ad'] . ' hata verdi (' . $e->getMessage() . ').';
+            }
+        }
+        throw new UserError("Hiçbir yapay zekâ cevap veremedi:\n" . implode("\n", $failed));
+    }
+
+    /** Tartışmanın 1. turu: herkes aynı anda, araçsız, kendi önerisini yazar. */
+    private static function collectOpinions(array $chain, array $system, array $history): array
+    {
+        $sys = $system;
+        $sys[1] .= "\n\n# TARTIŞMA MODU (1. tur)\nKullanıcı bu soruyu birkaç yapay zekâya birden sordu. Sen de bir katılımcısın. "
+            . "Kendi önerini gerekçesiyle, kısa ve somut yaz (en fazla 200 kelime). Bu turda araç kullanamazsın ve kayıt yapamazsın; "
+            . "kaydettiğini söyleme. Selamlama ve soru sorma, doğrudan önerini yaz.";
+        $requests = [];
+        foreach ($chain as $k => $p) {
+            $requests[$k] = $p['type'] === 'anthropic'
+                ? Anthropic::single($p, $sys, $history)
+                : OpenAiCompat::single($p, $sys, $history);
+        }
+        $results = Http::multiPost($requests);
+        $out = [];
+        foreach ($chain as $k => $p) {
+            $r = $results[$k];
+            $op = ['ad' => $p['ad'], 'model' => $p['model'], 'text' => '', 'error' => ''];
+            try {
+                if ($r instanceof UserError) {
+                    throw $r;
+                }
+                $text = $p['type'] === 'anthropic' ? Anthropic::parse($r[0], $r[1]) : OpenAiCompat::parse($r[0], $r[1]);
+                $op['text'] = mb_substr($text, 0, 2500);
+                if ($op['text'] === '') {
+                    $op['error'] = 'Boş cevap verdi.';
+                }
+            } catch (UserError $e) {
+                $op['error'] = $e->getMessage();
+            }
+            $out[] = $op;
+        }
+        return $out;
+    }
+
+    private static function debateBrief(array $opinions): string
+    {
+        $L = ['# TARTIŞMA MODU (2. tur)', 'Bu soruyu birden fazla yapay zekâya sordum. Görüşleri aşağıda:'];
+        $ok = 0;
+        foreach ($opinions as $op) {
+            if ($op['text'] !== '') {
+                $ok++;
+                $L[] = "\n### {$op['ad']} ({$op['model']})\n{$op['text']}";
+            }
+        }
+        if ($ok === 0) {
+            return "# TARTIŞMA MODU\nDiğer yapay zekâlardan görüş alınamadı. Soruyu kendin cevapla ve bunu kısaca belirt.";
+        }
+        $L[] = "\nGörevin: Bu görüşleri değerlendir. Önce ortak noktaları, sonra ayrıldıkları yeri tek bir kısa bölümde söyle "
+            . '(hangi yapay zekâ ne dedi, adlarıyla). Sonra kendi kararınla tek ve net bir sonuç ver. Gerekiyorsa ve kullanıcı onay verdiyse '
+            . 'araçlarla kaydet; büyük değişiklikleri (ör. haftalık program) önce öner, onay gelince kaydet.';
+        return implode("\n", $L);
     }
 
     /** Bağlantı testi: araçsız kısa bir istek. */
-    public static function test(): string
+    public static function test(string $id): string
     {
-        $p = self::resolve();
+        $p = self::resolve($id);
         $history = [['role' => 'user', 'content' => 'Bağlantı testi. Sadece "Tamam" yaz.']];
         $noop = static fn(): array => [];
         $system = ['Kısa cevap ver.', ''];

@@ -47,6 +47,45 @@ final class Context
         }
 
         $L[] = '';
+        $L[] = '## Tanışma';
+        $cfg = Store::read('config');
+        if (($cfg['onboarding'] ?? 'devam') === 'bitti') {
+            $L[] = 'Tanışma tamamlandı.';
+        } else {
+            $missing = self::missingTopics($mem);
+            $L[] = 'Tanışma DEVAM EDİYOR. Hafızada henüz bilgisi olmayan konular: '
+                . ($missing ? implode(', ', $missing) : 'yok (tanışmayı bitirebilirsin)');
+        }
+
+        $L[] = '';
+        $L[] = '## Haftalık program';
+        $program = Data::program();
+        if (!$program) {
+            $L[] = '(henüz program yok)';
+        }
+        foreach ($program as $b) {
+            $L[] = "- [{$b['id']}] " . Data::daysLabel($b['gunler']) . ' ' . ($b['saat'] ?? 'saatsiz')
+                . ($b['sure_dk'] ? " ({$b['sure_dk']} dk)" : '') . " · {$b['alan']}: {$b['baslik']}"
+                . ($b['not'] !== '' ? " — not: {$b['not']}" : '');
+        }
+        if ($program) {
+            $L[] = '';
+            $L[] = '## Programın son 7 günü';
+            $st = ['acik' => 'bildirilmedi', 'tamam' => 'tamam', 'kismen' => 'kısmen', 'yapilmadi' => 'yapılmadı'];
+            $rows = [];
+            for ($i = 6; $i >= 0; $i--) {
+                $d = $now->modify("-$i days")->format('Y-m-d');
+                foreach (Data::programFor($d) as $b) {
+                    $rows[$b['id']]['ad'] = $b['baslik'];
+                    $rows[$b['id']]['g'][] = ($i === 0 ? 'bugün' : substr($d, 5)) . ': ' . $st[$b['durum']];
+                }
+            }
+            foreach ($rows as $id => $r) {
+                $L[] = "- [$id] {$r['ad']}: " . implode(' | ', $r['g']);
+            }
+        }
+
+        $L[] = '';
         $L[] = '## Bugünün planı';
         self::itemLines($L, Data::itemsBetween($today, $today));
         $L[] = '';
@@ -86,6 +125,44 @@ final class Context
             $L[] = '  ' . implode(' | ', $days);
         }
         return implode("\n", $L);
+    }
+
+    /** Tanışmada sorulacak konular: hafıza kategorisi => okunur ad. */
+    public const TOPICS = [
+        'is' => 'iş ve çalışma saatleri', 'uyku' => 'uyku düzeni', 'yasam' => 'yaşadığı yer ve kişiler',
+        'saglik' => 'sağlık ve kısıtlar', 'yemek' => 'yemek alışkanlıkları', 'spor' => 'spor durumu',
+        'kitap' => 'okuma', 'proje' => 'projeler ve uygulama geliştirme', 'sosyal' => 'sosyal hayat',
+        'bos_zaman' => 'boş zaman', 'hedef' => 'hedefler',
+    ];
+
+    private static function missingTopics(array $mem): array
+    {
+        $have = [];
+        foreach ($mem as $m) {
+            $have[self::norm($m['kategori'])] = true;
+        }
+        $out = [];
+        foreach (self::TOPICS as $k => $label) {
+            if (!isset($have[$k])) {
+                $out[] = "$label ($k)";
+            }
+        }
+        return $out;
+    }
+
+    private static function norm(string $s): string
+    {
+        $s = mb_strtolower(trim($s));
+        $s = strtr($s, ['ı' => 'i', 'ş' => 's', 'ğ' => 'g', 'ü' => 'u', 'ö' => 'o', 'ç' => 'c', ' ' => '_', 'â' => 'a', 'î' => 'i']);
+        return match ($s) {
+            'is_hayati', 'calisma', 'mesai' => 'is',
+            'bos', 'hobi', 'hobiler' => 'bos_zaman',
+            'kisiler', 'aile' => 'sosyal',
+            'okuma' => 'kitap',
+            'beslenme' => 'yemek',
+            'hedefler' => 'hedef',
+            default => $s,
+        };
     }
 
     private static function itemLines(array &$L, array $items, bool $withDate = false): void

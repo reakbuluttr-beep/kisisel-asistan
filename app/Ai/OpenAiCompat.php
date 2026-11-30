@@ -12,16 +12,47 @@ final class OpenAiCompat
 {
     private const MAX_ROUNDS = 8;
 
-    public static function run(array $p, array $system, array $history, array $tools, callable $exec): string
+    private static function headers(array $p): array
+    {
+        $h = ['Authorization: Bearer ' . $p['key']];
+        if ($p['id'] === 'openrouter') {
+            $h[] = 'X-Title: Vexa Asistan';
+        }
+        return $h;
+    }
+
+    private static function baseMessages(array $system, array $history): array
     {
         $messages = [['role' => 'system', 'content' => trim(implode("\n\n", $system))]];
         foreach ($history as $m) {
             $messages[] = ['role' => $m['role'], 'content' => $m['content']];
         }
-        $headers = ['Authorization: Bearer ' . $p['key']];
-        if ($p['id'] === 'openrouter') {
-            $headers[] = 'X-Title: Vexa Asistan';
+        return $messages;
+    }
+
+    /** Araçsız tek istek (tartışma modunun 1. turu için). */
+    public static function single(array $p, array $system, array $history): array
+    {
+        return [$p['base'] . '/chat/completions', self::headers($p),
+            ['model' => $p['model'], 'messages' => self::baseMessages($system, $history)]];
+    }
+
+    public static function parse(int $code, mixed $res): string
+    {
+        if ($code >= 400 || !is_array($res)) {
+            throw new UserError(Http::errorMessage($code, $res));
         }
+        $msg = $res['choices'][0]['message'] ?? null;
+        if (!is_array($msg)) {
+            throw new UserError('Yapay zekâdan beklenmeyen yanıt geldi.');
+        }
+        return self::clean((string)($msg['content'] ?? ''));
+    }
+
+    public static function run(array $p, array $system, array $history, array $tools, callable $exec): string
+    {
+        $messages = self::baseMessages($system, $history);
+        $headers = self::headers($p);
         $fnTools = array_map(static fn($t) => ['type' => 'function', 'function' => $t], $tools);
         $useTools = $fnTools !== [];
 
@@ -34,7 +65,7 @@ final class OpenAiCompat
             [$code, $res] = Http::post($p['base'] . '/chat/completions', $headers, $body);
 
             if ($code >= 400 && $useTools && $round === 0 && self::looksLikeNoToolSupport($res)) {
-                // Model araç desteklemiyor: araçsız devam et, kullanıcıyı uyar.
+                // Model araç desteklemiyor: araçsız devam et.
                 $useTools = false;
                 $messages[0]['content'] .= "\n\nNOT: Bu modelde araçlar çalışmıyor. Kayıt ekleyemez veya hafızaya yazamazsın; bunu gerektiğinde kullanıcıya söyle ve araç destekleyen bir model seçmesini öner.";
                 $round--;

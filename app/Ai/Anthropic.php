@@ -20,11 +20,10 @@ final class Anthropic
         return ['x-api-key: ' . $key, 'anthropic-version: ' . self::API_VERSION];
     }
 
-    public static function run(array $p, array $system, array $history, array $tools, callable $exec): string
+    /** @return array{0:array,1:array} [headers, body (messages hariç)] */
+    private static function base(array $p, array $system, array $tools): array
     {
-        $messages = self::normalizeHistory($history);
         $headers = self::headers($p['key']);
-
         // Sabit kısım önbelleğe alınır; değişen bağlam ondan sonra gelir.
         $sys = [['type' => 'text', 'text' => $system[0], 'cache_control' => ['type' => 'ephemeral']]];
         if (trim($system[1] ?? '') !== '') {
@@ -42,6 +41,33 @@ final class Anthropic
             $headers[] = 'anthropic-beta: server-side-fallback-2026-07-01';
             $body['fallbacks'] = 'default';
         }
+        return [$headers, $body];
+    }
+
+    /** Araçsız tek istek (tartışma modunun 1. turu için). */
+    public static function single(array $p, array $system, array $history): array
+    {
+        [$headers, $body] = self::base($p, $system, []);
+        $body['messages'] = self::normalizeHistory($history);
+        return [$p['base'] . '/messages', $headers, $body];
+    }
+
+    public static function parse(int $code, mixed $res): string
+    {
+        if ($code >= 400 || !is_array($res)) {
+            throw new UserError(Http::errorMessage($code, $res));
+        }
+        $text = self::text($res['content'] ?? []);
+        if (($res['stop_reason'] ?? '') === 'refusal' && $text === '') {
+            throw new UserError('Model bu isteğe yanıt vermeyi reddetti.');
+        }
+        return $text;
+    }
+
+    public static function run(array $p, array $system, array $history, array $tools, callable $exec): string
+    {
+        $messages = self::normalizeHistory($history);
+        [$headers, $body] = self::base($p, $system, $tools);
 
         for ($round = 0; $round < self::MAX_ROUNDS; $round++) {
             $body['messages'] = $messages;

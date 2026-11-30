@@ -57,10 +57,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$blocking) {
                 'timezone' => $tz,
                 'password_hash' => password_hash($p1, PASSWORD_DEFAULT),
                 'remember' => [],
-                'ai' => ['provider' => '', 'keys' => [], 'models' => []],
+                'ai' => ['chain' => [], 'keys' => [], 'models' => []],
+                'onboarding' => 'devam',
                 'installed_at' => date('c'),
                 'installed_version' => VEXA_VERSION,
-                'schema' => 0,
+                'schema' => 1, // yeni kurulum güncel biçimle başlar
             ]);
             date_default_timezone_set($tz);
             Auth::login($p1);

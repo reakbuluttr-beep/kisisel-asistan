@@ -20,7 +20,7 @@ final class Tools
  {"name":"remember","description":"Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder (rutin, tercih, hedef, önemli kişi, sağlık kısıtı vb.). Geçici durumları kaydetme.",
   "parameters":{"type":"object","properties":{
     "metin":{"type":"string","description":"Kısa ve tek başına anlaşılır bilgi. Ör: 'Hafta içi 09:00-18:00 çalışıyor.'"},
-    "kategori":{"type":"string","description":"Ör: rutin, yemek, kişiler, hedef, sağlık, iş, genel"}},
+    "kategori":{"type":"string","description":"Şunlardan biri: is, uyku, yasam, saglik, yemek, spor, kitap, proje, sosyal, bos_zaman, hedef, aliskanlik, genel"}},
    "required":["metin"]}},
  {"name":"update_memory","description":"Var olan bir hafıza kaydının metnini değiştirir.",
   "parameters":{"type":"object","properties":{
@@ -80,6 +80,27 @@ final class Tools
     "tarih":{"type":"string","description":"YYYY-AA-GG, boşsa bugün"},
     "not":{"type":"string","description":"Ör: tetikleyici, kaç sayfada kaldığı"}},
    "required":["aliskanlik","deger"]}},
+ {"name":"set_program_block","description":"Haftalık programa tekrar eden bir blok ekler veya (id verilirse) günceller. Ör: Pzt/Çar/Cum 07:00 45 dk koşu. Kullanıcı programı onaylamadan ekleme.",
+  "parameters":{"type":"object","properties":{
+    "id":{"type":"string","description":"Güncellenecek bloğun kimliği; yeni blok için boş bırak"},
+    "baslik":{"type":"string","description":"Ör: Koşu, Kitap okuma (20 sayfa), Uygulama geliştirme"},
+    "alan":{"type":"string","description":"spor, kitap, proje, uyku, sosyal, beslenme, ogrenme, genel gibi"},
+    "gunler":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"description":"1=Pazartesi … 7=Pazar"},
+    "saat":{"type":"string","description":"SS:DD"},
+    "sure_dk":{"type":"integer"},
+    "not":{"type":"string"}},
+   "required":["baslik","gunler"]}},
+ {"name":"delete_program_block","description":"Programdan bir bloğu kaldırır.",
+  "parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+ {"name":"mark_program","description":"Bir program bloğunun belirli bir gündeki sonucunu kaydeder: tamam, kismen, yapilmadi (geri almak için acik).",
+  "parameters":{"type":"object","properties":{
+    "id":{"type":"string"},
+    "durum":{"type":"string","enum":["tamam","kismen","yapilmadi","acik"]},
+    "tarih":{"type":"string","description":"YYYY-AA-GG, boşsa bugün"},
+    "not":{"type":"string"}},
+   "required":["id","durum"]}},
+ {"name":"finish_onboarding","description":"Tanışma tamamlandığında (temel konular öğrenildiğinde ya da kullanıcı yeterli dediğinde) çağır.",
+  "parameters":{"type":"object","properties":{}}},
  {"name":"get_habit_history","description":"Bir alışkanlığın son günlerdeki kayıtlarını getirir (bağlamdaki 7 günden eskisi için).",
   "parameters":{"type":"object","properties":{
     "aliskanlik":{"type":"string"},
@@ -181,6 +202,33 @@ JSON;
                     : rtrim(rtrim(number_format($log['deger'], 2, ',', ''), '0'), ',') . ($h['birim'] ? ' ' . $h['birim'] : '');
                 $actions[] = $h['ad'] . ' (' . ($date === $today ? 'bugün' : $date) . '): ' . $val;
                 return ['ok' => true, 'kayit' => $log];
+
+            case 'set_program_block':
+                $in = self::pick($a, ['baslik', 'alan', 'gunler', 'saat', 'sure_dk', 'not']);
+                $id = $str('id');
+                $b = Data::saveBlock($in, $id !== null && $id !== '' ? $id : null);
+                $actions[] = 'Programa ' . ($id ? 'güncellendi' : 'eklendi') . ': ' . $b['baslik'] . ' (' . Data::daysLabel($b['gunler'])
+                    . ($b['saat'] ? ' ' . $b['saat'] : '') . ')';
+                return ['ok' => true, 'kayit' => $b];
+
+            case 'delete_program_block':
+                $b = Data::deleteBlock((string)$str('id'));
+                $actions[] = 'Programdan çıkarıldı: ' . $b['baslik'];
+                return ['ok' => true];
+
+            case 'mark_program':
+                $date = $str('tarih') ?: $today;
+                $b = Data::markBlock((string)$str('id'), $date, (string)$str('durum'), $str('not'));
+                $label = ['acik' => 'geri alındı', 'tamam' => 'tamamlandı ✓', 'kismen' => 'kısmen', 'yapilmadi' => 'yapılmadı'][$b['durum']];
+                $actions[] = $b['baslik'] . ' (' . ($date === $today ? 'bugün' : $date) . '): ' . $label;
+                return ['ok' => true];
+
+            case 'finish_onboarding':
+                Store::update('config', static function (array &$c): void {
+                    $c['onboarding'] = 'bitti';
+                });
+                $actions[] = 'Tanışma tamamlandı';
+                return ['ok' => true, 'sonraki_adim' => 'Kullanıcıya haftalık programını hazırlamayı öner. "Programımı hazırla" düğmesine basabileceğini ya da öyle yazabileceğini söyle.'];
 
             case 'get_habit_history':
                 $h = Data::findHabit((string)$str('aliskanlik'));

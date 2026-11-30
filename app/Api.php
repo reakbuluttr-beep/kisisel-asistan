@@ -55,7 +55,12 @@ final class Api
 
             // ----- Sohbet -----
             case 'chat.history':
-                return ['messages' => Data::messages(100)];
+                $cfg = Store::read('config');
+                return [
+                    'messages' => Data::messages(100),
+                    'ai_count' => count(Providers::chain()),
+                    'onboarding' => $cfg['onboarding'] ?? 'devam',
+                ];
 
             case 'chat.send':
                 $text = str_limit($s('text'), 4000);
@@ -69,12 +74,17 @@ final class Api
                     Data::messages(20)
                 );
                 $history[] = ['role' => 'user', 'content' => $text];
-                $res = Providers::chat($history);
+                $debate = !empty($in['debate']);
+                if ($debate) {
+                    @set_time_limit(400);
+                }
+                $res = Providers::chat($history, $debate);
                 $reply = $res['text'] !== '' ? $res['text'] : ($res['actions'] ? 'Tamamdır.' : '…');
                 $at = now()->format('c');
                 $msgs = [
-                    ['id' => new_id(), 'role' => 'user', 'content' => $text, 'at' => $at],
-                    ['id' => new_id(), 'role' => 'assistant', 'content' => $reply, 'actions' => $res['actions'], 'at' => $at],
+                    ['id' => new_id(), 'role' => 'user', 'content' => $text, 'at' => $at, 'debate' => $debate],
+                    ['id' => new_id(), 'role' => 'assistant', 'content' => $reply, 'actions' => $res['actions'], 'at' => $at,
+                        'provider' => $res['provider'], 'notes' => $res['notes'], 'opinions' => $res['opinions']],
                 ];
                 Data::appendMessages($msgs);
                 return ['messages' => $msgs];
@@ -95,7 +105,26 @@ final class Api
                     'items' => Data::itemsBetween($date, $date),
                     'undated' => Data::undatedOpen(),
                     'overdue' => $date === $today ? Data::overdueOpen($today) : [],
+                    'program' => Data::programFor($date),
                 ];
+
+            // ----- Haftalık program -----
+            case 'program':
+                return ['program' => Data::program()];
+
+            case 'program.save':
+                $fields = array_intersect_key($in, array_flip(['baslik', 'alan', 'gunler', 'saat', 'sure_dk', 'not']));
+                $id = $s('id');
+                Data::saveBlock($fields, $id !== '' ? $id : null);
+                return ['program' => Data::program()];
+
+            case 'program.delete':
+                Data::deleteBlock($s('id'));
+                return ['program' => Data::program()];
+
+            case 'program.mark':
+                Data::markBlock($s('id'), $s('date', $today), $s('durum'));
+                return ['ok' => true];
 
             case 'item.save':
                 $fields = array_intersect_key($in, array_flip(['baslik', 'tur', 'tarih', 'saat', 'sure_dk', 'not', 'durum']));
@@ -149,8 +178,27 @@ final class Api
             case 'ai.test':
                 session_write_close();
                 @set_time_limit(120);
-                $reply = Providers::test();
+                $reply = Providers::test($s('provider'));
                 return ['reply' => mb_substr($reply, 0, 200)];
+
+            case 'ai.chain':
+                $ids = array_values(array_unique(array_filter((array)($in['chain'] ?? []), 'is_string')));
+                $all = Providers::all();
+                foreach ($ids as $id) {
+                    if (!isset($all[$id])) {
+                        throw new UserError('Bilinmeyen sağlayıcı.');
+                    }
+                }
+                Store::update('config', static function (array &$cfg) use ($ids): void {
+                    $cfg['ai']['chain'] = $ids;
+                });
+                return self::settingsView();
+
+            case 'onboarding.restart':
+                Store::update('config', static function (array &$cfg): void {
+                    $cfg['onboarding'] = 'devam';
+                });
+                return ['ok' => true];
 
             case 'password.change':
                 Auth::changePassword($s('current'), $s('new'));
@@ -213,7 +261,7 @@ final class Api
             'owner_name' => $cfg['owner_name'] ?? 'Sahip',
             'timezone' => $cfg['timezone'] ?? 'Europe/Istanbul',
             'timezones' => \DateTimeZone::listIdentifiers(),
-            'provider' => $ai['provider'] ?? '',
+            'chain' => array_values($ai['chain'] ?? []),
             'custom_base' => $ai['custom_base'] ?? '',
             'providers' => $providers,
             'version' => VEXA_VERSION,
@@ -242,7 +290,6 @@ final class Api
                     throw new UserError('Bilinmeyen sağlayıcı.');
                 }
                 $id = $in['provider'];
-                $cfg['ai']['provider'] = $id;
                 if (isset($in['model'])) {
                     $cfg['ai']['models'][$id] = str_limit((string)$in['model'], 200);
                 }
@@ -251,6 +298,7 @@ final class Api
                 }
                 if (!empty($in['key_delete'])) {
                     unset($cfg['ai']['keys'][$id]);
+                    $cfg['ai']['chain'] = array_values(array_diff($cfg['ai']['chain'] ?? [], [$id]));
                 }
                 if ($id === 'custom' && isset($in['custom_base'])) {
                     $base = trim((string)$in['custom_base']);
@@ -258,6 +306,10 @@ final class Api
                         throw new UserError('Özel adres http:// veya https:// ile başlamalı.');
                     }
                     $cfg['ai']['custom_base'] = rtrim($base, '/');
+                }
+                // Anahtarı olan sağlayıcı kaydedilince yedek listesinin sonuna eklenir.
+                if (!empty($in['use']) && !empty($cfg['ai']['keys'][$id]) && !in_array($id, $cfg['ai']['chain'] ?? [], true)) {
+                    $cfg['ai']['chain'][] = $id;
                 }
             }
         });
