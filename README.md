@@ -12,6 +12,8 @@ Kişisel asistan: sohbet, plan, alışkanlık takibi ve hafıza. PHP 8.2, payla�
 Ayarlar > Güncelleme bölümünden yeni sürümün zip dosyasını ve şifreni gir. Önce otomatik yedek alınır, `data/` klasörüne dokunulmaz. Sorun çıkarsa "Son yedeğe geri dön".
 
 ## Sağlayıcılar
+Bildirimler: Ayarlar > Bildirimler (telefonda ana ekrandan açılmış uygulama gerekir). Cron: Ayarlar > Cron'daki komut DirectAdmin > Cron Jobs'a 5 dakikada bir (*/5) eklenir.
+
 Claude (Anthropic), Gemini, Grok (xAI), Groq, DeepSeek, OpenRouter, NVIDIA ve OpenAI uyumlu özel adres. Ayarlar'da sıralı liste: ilki hata verirse sıradakine geçilir. İki veya daha fazlası varsa sohbette "Tartıştır" düğmesi hepsine sorup sonucu birleştirir.
 
 ## Geliştirme

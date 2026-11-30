@@ -239,3 +239,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .howto summary { cursor: pointer; font-weight: 600; }
 .howto ol { padding-left: 20px; margin: 10px 0; display: grid; gap: 6px; font-size: 14px; }
 .tabbar span { font-size: 10.5px; }
+
+/* ---------- 1.3: bildirim ve cron ---------- */
+.cron-state { font-size: 14px; font-weight: 600; padding: 10px 12px; border-radius: 10px; }
+.cron-state.ok { background: #143322; color: #86efac; }
+.cron-state.warn { background: #3a2a10; color: #fcd34d; }
+.cron-state.bad { background: #3a1616; color: #fca5a5; }
+.cron-out { white-space: pre-wrap; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 0; font-family: ui-monospace, Menlo, monospace; }
+#cron-card input[readonly], #ofis-form input[readonly] { font-size: 13px; font-family: ui-monospace, Menlo, monospace; }

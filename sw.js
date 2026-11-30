@@ -1,5 +1,5 @@
 // Vexa Asistan service worker. Sürüm her güncellemede değişir, eski önbellek silinir.
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const CACHE = 'vexa-' + VERSION;
 const SHELL = [
   'assets/app.css?v=' + VERSION,
@@ -40,4 +40,31 @@ self.addEventListener('fetch', (e) => {
   }
   // Statik dosyalar: önce önbellek.
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+});
+
+// ---------- Bildirimler ----------
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Vexa', {
+    body: d.body || '',
+    icon: 'assets/icons/icon-192.png',
+    badge: 'assets/icons/favicon-32.png',
+    tag: d.tag || 'vexa',
+    data: { url: d.url || './' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const target = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      if (c.url.startsWith(self.registration.scope) && 'focus' in c) {
+        c.navigate(target).catch(() => {});
+        return c.focus();
+      }
+    }
+    return self.clients.openWindow(target);
+  }));
 });

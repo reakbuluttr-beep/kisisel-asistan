@@ -34,7 +34,7 @@
   }
 
   // ---------- Service worker (PWA) ----------
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -128,7 +128,8 @@
 
   // ---------- Sekmeler ----------
   const TITLES = { chat: 'Sohbet', plan: 'Plan', habits: 'Alışkanlıklar', insta: 'Instagram', memory: 'Hafıza', settings: 'Ayarlar' };
-  let current = store.get('tab', 'chat');
+  let current = new URLSearchParams(location.search).get('tab') || store.get('tab', 'chat');
+  if (location.search) history.replaceState(null, '', location.pathname);
   if (!TITLES[current]) current = 'chat';
 
   function show(tab) {
@@ -730,6 +731,13 @@
   }
 
   function drawSettings(s) {
+    const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'az önce' : m < 60 ? m + ' dk önce' : m < 1440 ? Math.round(m / 60) + ' saat önce' : Math.round(m / 1440) + ' gün önce'; };
+    const cronAgeMin = s.cron.last_url_run ? (Date.now() - new Date(s.cron.last_url_run).getTime()) / 60000 : null;
+    const cronClass = cronAgeMin === null ? 'warn' : cronAgeMin > 30 ? 'bad' : 'ok';
+    const cronText = cronAgeMin === null
+      ? 'Cron henüz kurulmadı: sunucu bu linki hiç çağırmadı.'
+      : (cronAgeMin > 30 ? '✕ Cron ' : '✓ Cron çalışıyor. ') + 'Sunucu en son ' + ago(s.cron.last_url_run) + ' çağırdı' + (s.cron.last_result ? ' (' + s.cron.last_result + ')' : '') + '.';
+    const cronCmd = 'curl -s "' + s.cron.url + '" > /dev/null 2>&1';
     const byId = (id) => s.providers.find((x) => x.id === id);
     const chain = s.chain.filter((id) => byId(id));
     let selected = chain[0] || 'gemini';
@@ -778,15 +786,52 @@
         : '<p class="error">Sunucuda PHP zip eklentisi kapalı. Hosting panelinden açılırsa uygulama içinden güncelleme yapılabilir.</p>'}
       </form>
 
+      <div class="section-title">Bildirimler</div>
+      <div class="card form" id="push-card">
+        <div id="push-device" class="muted small">Kontrol ediliyor…</div>
+        <div class="row">
+          <button type="button" class="btn primary grow" id="push-on" hidden>Bu cihazda bildirimleri aç</button>
+          <button type="button" class="btn grow" id="push-off" hidden>Bu cihazda kapat</button>
+          <button type="button" class="btn grow" id="push-test">Test bildirimi gönder</button>
+        </div>
+        <div class="muted small">Bildirim açık cihazlar: ${s.push.devices.length ? s.push.devices.map((d) => esc(d.cihaz)).join(', ') : 'yok'}</div>
+        <form class="form" id="notify-form">
+          <div class="row">
+            <label class="grow">Saatli işleri hatırlat
+              <select name="once_dk">${s.leads.map((m) => `<option value="${m}"${m === s.bildirim.once_dk ? ' selected' : ''}>${m === 0 ? 'Tam saatinde' : m + ' dk önce'}</option>`).join('')}</select>
+            </label>
+            <label class="grow">Akşam kontrolü<input type="time" name="aksam" value="${esc(s.bildirim.aksam)}"></label>
+          </div>
+          <p class="muted small" style="margin:0">Akşam kontrolü: o saatte sonucu bildirilmemiş iş varsa "Günü kapatalım mı?" bildirimi gelir. Kapatmak için saati sil.</p>
+          <button class="btn" type="submit">Kaydet</button>
+        </form>
+      </div>
+
+      <div class="section-title">Cron (otomatik çalışma)</div>
+      <div class="card form" id="cron-card">
+        <div class="cron-state ${cronClass}">${cronText}</div>
+        <p class="muted small" style="margin:0">Hatırlatmaların zamanında gitmesi için sunucunun bu linki 5 dakikada bir çağırması gerekir. DirectAdmin → <strong>Gelişmiş Özellikler → Cron Jobs</strong> → Dakika <code>*/5</code>, diğer alanlar <code>*</code>, komut olarak aşağıdakini yapıştır.</p>
+        <label>Cron komutu
+          <div class="row"><input class="grow" type="text" readonly value="${esc(cronCmd)}" id="cron-cmd"><button type="button" class="btn small" data-copy="cron-cmd">Kopyala</button></div>
+        </label>
+        <label>Cron linki
+          <div class="row"><input class="grow" type="text" readonly value="${esc(s.cron.url)}" id="cron-url"><button type="button" class="btn small" data-copy="cron-url">Kopyala</button></div>
+        </label>
+        <div class="row">
+          <button type="button" class="btn primary grow" id="cron-test">Cron linkini test et</button>
+          <button type="button" class="btn ghost grow" id="cron-regen">Linki yenile</button>
+        </div>
+        <pre class="cron-out" id="cron-out" hidden></pre>
+      </div>
+
       <div class="section-title">Sanal Ofis</div>
       <form class="card form" id="ofis-form">
         <p class="muted small" style="margin:0">Vexa'nın ajanlarını Sanal Ofis'te göstermek için ofisin verdiği okuma anahtarını gir. Anahtar sunucuda public_html dışında, bu projeye özel bir dosyada saklanır.</p>
         <label>Sanal Ofis okuma anahtarı<input type="password" name="key" autocomplete="off" placeholder="${s.ofis.key_set ? 'Kayıtlı ✓ (değiştirmek için yenisini yaz)' : 'ofis_…'}"></label>
         <button class="btn primary" type="submit">Anahtarı kaydet</button>
-        ${s.ofis.key_set ? `
-          <div class="muted small">Ofiste Ayarlar → Bağlantı'daki proje kartına bu adresi yaz:</div>
-          <div class="row"><input class="grow" type="text" readonly value="${esc(s.ofis.url)}" id="ofis-url"><button type="button" class="btn small" id="copy-url">Kopyala</button></div>
-          <button type="button" class="btn ghost small" id="ofis-del">Anahtarı sil (bağlantıyı kes)</button>` : ''}
+        <div class="muted small">Ofiste Ayarlar → Bağlantı'daki proje kartına bu adresi yaz:</div>
+        <div class="row"><input class="grow" type="text" readonly value="${esc(s.ofis.url)}" id="ofis-url"><button type="button" class="btn small" id="copy-url">Kopyala</button></div>
+        ${s.ofis.key_set ? '<button type="button" class="btn ghost small" id="ofis-del">Anahtarı sil (bağlantıyı kes)</button>' : '<p class="muted small" style="margin:0">Adres, anahtar kaydedilince çalışmaya başlar.</p>'}
       </form>
 
       <div class="section-title">Güvenlik</div>
@@ -876,6 +921,104 @@
     };
     providerSel.onchange = drawAi;
     drawAi();
+
+    // ---------- Bildirimler ----------
+    const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    const devEl = $('#push-device');
+    const b64ToBytes = (b64) => {
+      const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+      const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    };
+    const refreshPush = async () => {
+      if (!s.push.supported) { devEl.textContent = 'Sunucudaki PHP bildirim şifrelemesini desteklemiyor.'; return; }
+      if (!pushSupported) {
+        devEl.innerHTML = isIOS && !standalone
+          ? 'iPhone\'da bildirim için Vexa\'yı <strong>ana ekrandaki simgesinden</strong> açmalısın (iOS 16.4 veya üstü).'
+          : 'Bu tarayıcı bildirimleri desteklemiyor.';
+        return;
+      }
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        devEl.textContent = 'Bildirimler için site HTTPS ile açılmalı.'; return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (Notification.permission === 'denied') {
+        devEl.innerHTML = 'Bu cihazda bildirim izni <strong>reddedilmiş</strong>. iPhone: Ayarlar → Bildirimler → Vexa → İzin ver.';
+      } else {
+        devEl.innerHTML = sub ? 'Bu cihazda bildirimler <strong>açık ✓</strong>' : 'Bu cihazda bildirimler kapalı.';
+      }
+      $('#push-on').hidden = !!sub || Notification.permission === 'denied';
+      $('#push-off').hidden = !sub;
+    };
+    refreshPush().catch((e) => { devEl.textContent = e.message; });
+
+    $('#push-on').onclick = (e) => busy(e.target, async () => {
+      // İzin isteği doğrudan dokunuşla yapılmalı (iPhone şartı).
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Bildirim izni verilmedi.', true); await refreshPush(); return; }
+      const { public: key } = await api('push.key');
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+      await api('push.subscribe', { sub: sub.toJSON(), app_url: location.origin + location.pathname });
+      toast('Bildirimler açıldı. Şimdi "Test bildirimi gönder"i dene.');
+      Object.assign(s, await api('settings'));
+      drawSettings(s);
+    });
+    $('#push-off').onclick = (e) => busy(e.target, async () => {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await api('push.unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+      toast('Bu cihazda bildirimler kapatıldı.');
+      Object.assign(s, await api('settings'));
+      drawSettings(s);
+    });
+    $('#push-test').onclick = (e) => busy(e.target, async () => {
+      const r = await api('push.test');
+      toast(r.sent ? `Gönderildi (${r.sent} cihaz). Birkaç saniye içinde gelmeli.` : 'Gönderilemedi: ' + (r.errors.join(' · ') || 'süresi dolmuş abonelik silindi, bildirimleri tekrar aç.'), !r.sent);
+    });
+    $('#notify-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy($('button', e.target), async () => {
+        Object.assign(s, await api('notify.save', { once_dk: e.target.once_dk.value, aksam: e.target.aksam.value }));
+        toast('Bildirim ayarları kaydedildi.');
+      });
+    });
+
+    // ---------- Cron ----------
+    $$('[data-copy]').forEach((b) => {
+      b.onclick = async () => {
+        const inp = $('#' + b.dataset.copy);
+        try { await navigator.clipboard.writeText(inp.value); toast('Kopyalandı.'); }
+        catch { inp.select(); toast('Seçtim, kopyalayabilirsin.'); }
+      };
+    });
+    $('#cron-test').onclick = (e) => busy(e.target, async () => {
+      const out = $('#cron-out');
+      let res, json;
+      try {
+        res = await fetch(s.cron.url + '&kaynak=test', { credentials: 'omit', cache: 'no-store' });
+        json = await res.json();
+      } catch {
+        throw new Error('Cron linkine ulaşılamadı.');
+      }
+      out.hidden = false;
+      if (!res.ok || !json.ok) { out.textContent = 'Hata: ' + (json.hata || res.status); return; }
+      const lines = [`✓ Link çalışıyor (${json.zaman})`, `Bildirim açık cihaz: ${json.cihaz}`,
+        `Gönderilen hatırlatma: ${json.hatirlatma.length}` + (json.hatirlatma.length ? ' (' + json.hatirlatma.map((h) => h.saat + ' ' + h.baslik).join(', ') + ')' : ''),
+        `Akşam kontrolü: ${json.aksam || 'zamanı değil'}`];
+      if (json.ozet) lines.push('Günlük özet: ' + json.ozet);
+      if (json.not) lines.push(json.not);
+      if (json.hatalar && json.hatalar.length) lines.push('Hatalar: ' + json.hatalar.join(' · '));
+      lines.push(s.cron.last_url_run ? '' : 'Not: Bu test elle yapıldı. Sunucu cron\'u kurulunca yukarıdaki durum "en son … önce çalıştı" olur.');
+      out.textContent = lines.filter(Boolean).join('\n');
+    });
+    $('#cron-regen').onclick = (e) => {
+      if (!confirm('Cron linki yenilensin mi? DirectAdmin\'deki komutu da yenisiyle değiştirmen gerekir.')) return;
+      busy(e.target, async () => { Object.assign(s, await api('cron.regen')); drawSettings(s); toast('Yeni link oluşturuldu.'); });
+    };
 
     $('#ofis-form').addEventListener('submit', (e) => {
       e.preventDefault();

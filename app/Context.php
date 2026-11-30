@@ -35,6 +35,13 @@ final class Context
         $L[] = 'Şu an: ' . $now->format('Y-m-d') . ' ' . tr_day($now) . ', saat ' . $now->format('H:i')
             . ' (' . date_default_timezone_get() . ')';
         $L[] = 'Yarın: ' . $tomorrow . ' ' . tr_day($now->modify('+1 day'));
+        $devices = count(Store::read('push_subs'));
+        $cron = Cron::status();
+        $ns = Cron::settings();
+        $cronOk = $cron['last_url_run'] && time() - strtotime($cron['last_url_run']) < 1800;
+        $L[] = 'Bildirimler: ' . ($devices && $cronOk
+            ? "açık ($devices cihaz), saatli işler {$ns['once_dk']} dk önce hatırlatılır" . ($ns['aksam'] ? ", akşam kontrolü {$ns['aksam']}" : '')
+            : ($devices ? 'cihaz kayıtlı ama cron çalışmıyor, hatırlatma GÖNDERİLEMİYOR' : 'kapalı (hiçbir cihazda açılmamış), hatırlatma GÖNDERİLEMİYOR'));
 
         $L[] = '';
         $L[] = '## Hafıza';

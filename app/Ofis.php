@@ -359,11 +359,31 @@ final class Ofis
         }
 
         // ----- Sistem -----
+        $sys = [];
+        $cron = Cron::status();
+        $devices = count(Store::read('push_subs'));
+        $e = $last('hatirlatici');
+        $cronAge = $cron['last_url_run'] ? $now->getTimestamp() - strtotime($cron['last_url_run']) : null;
+        $nextR = Cron::nextReminder();
+        if ($cronAge === null) {
+            [$durum, $suAn] = ['uyari', 'Cron henüz bağlanmadı, zamanında hatırlatma gönderemiyorum.'];
+        } elseif ($cronAge > 1800) {
+            [$durum, $suAn] = ['hata', 'Cron ' . (int)floor($cronAge / 60) . ' dakikadır beni çağırmadı, hatırlatmalar durdu.'];
+        } elseif ($devices === 0) {
+            [$durum, $suAn] = ['uyari', 'Çalışıyorum ama bildirim açık bir cihaz yok, hatırlatmaları kimseye gönderemiyorum.'];
+        } elseif ($e && $e['s'] === 'hata' && $recent($e)) {
+            [$durum, $suAn] = ['uyari', 'Son hatırlatmayı gönderemedim.'];
+        } elseif ($recent($e)) {
+            [$durum, $suAn] = ['basari', 'Az önce bir hatırlatma gönderdim.'];
+        } else {
+            [$durum, $suAn] = ['bekliyor', 'Her 5 dakikada bir planı kontrol ediyorum, ' . $devices . ' cihaza bildirim gönderebilirim.'];
+        }
+        $sys[] = self::agent('hatirlatici', 'Hatırlatıcı', $durum, null, $suAn, $todayLines('hatirlatici'),
+            $nextR ? "Sıradaki hatırlatma: $nextR" : null, $stamp($e) ?? ($cron['last_url_run'] ? date('Y-m-d H:i:s', strtotime($cron['last_url_run'])) : null));
         $e = $last('guncelleyici');
-        $groups[] = ['grup_id' => 'sistem', 'grup_adi' => 'Sistem', 'ajanlar' => [
-            self::agent('guncelleyici', 'Güncelleyici', $recent($e) ? 'basari' : 'bekliyor', null,
-                'Sürüm ' . VEXA_VERSION . ' kurulu, yeni güncelleme paketi bekliyorum.', $todayLines('guncelleyici'), null, $stamp($e)),
-        ]];
+        $sys[] = self::agent('guncelleyici', 'Güncelleyici', $recent($e) ? 'basari' : 'bekliyor', null,
+            'Sürüm ' . VEXA_VERSION . ' kurulu, yeni güncelleme paketi bekliyorum.', $todayLines('guncelleyici'), null, $stamp($e));
+        $groups[] = ['grup_id' => 'sistem', 'grup_adi' => 'Sistem', 'ajanlar' => $sys];
 
         $out = ['ok' => true, 'surum' => 1, 'zaman' => $now->format('Y-m-d H:i:s'), 'gruplar' => $groups];
 
@@ -418,21 +438,50 @@ final class Ofis
 
     // ---------- Günlük özet: günde en fazla 1 kez, istek bittikten sonra ----------
 
-    /** Uygulamanın bir isteği bittikten sonra çağrılır; gerekiyorsa günlük özeti üretir. */
+    /** Özetin üretilmesi gereken gün (21:00'den önce dünün özeti); gerek yoksa null. */
+    private static function summaryTarget(): ?string
+    {
+        $now = now();
+        $target = (int)$now->format('H') >= 21 ? $now->format('Y-m-d') : $now->modify('-1 day')->format('Y-m-d');
+        $sum = Store::read('ofis_ozet');
+        if (($sum['denenen'] ?? '') >= $target || !Store::read('ofis_aktivite') || !Providers::chain()) {
+            return null;
+        }
+        return $target;
+    }
+
+    /** Günde en fazla bir deneme: işaret önce yazılır, başarısız olsa da aynı gün tekrar denenmez. */
+    private static function claimSummary(string $target): bool
+    {
+        return Store::update('ofis_ozet', static function (array &$s) use ($target): bool {
+            if (($s['denenen'] ?? '') >= $target) {
+                return false;
+            }
+            $s['denenen'] = $target;
+            return true;
+        });
+    }
+
+    /** Cron'dan: gerekiyorsa özeti hemen üretir. */
+    public static function dailySummaryNow(): bool
+    {
+        $target = self::summaryTarget();
+        if ($target === null || !self::claimSummary($target)) {
+            return false;
+        }
+        return self::generateSummary($target);
+    }
+
+    /** Cron yoksa yedek yol: uygulamanın bir isteği bittikten sonra, yanıt gönderilince üretir. */
     public static function scheduleDailySummary(): void
     {
         register_shutdown_function(static function (): void {
             try {
-                $now = now();
-                $target = (int)$now->format('H') >= 21 ? $now->format('Y-m-d') : $now->modify('-1 day')->format('Y-m-d');
-                $sum = Store::read('ofis_ozet');
-                if (($sum['denenen'] ?? '') >= $target) {
+                $target = self::summaryTarget();
+                if ($target === null) {
                     return;
                 }
-                if (!Store::read('ofis_aktivite')) {
-                    return;
-                }
-                // Kullanıcı beklemesin: yanıt önce gönderilsin. Bu mümkün değilse üretme.
+                // Kullanıcı beklemesin: yanıt önce gönderilsin. Bu mümkün değilse cron'a bırak.
                 if (function_exists('fastcgi_finish_request')) {
                     fastcgi_finish_request();
                 } elseif (function_exists('litespeed_finish_request')) {
@@ -442,18 +491,16 @@ final class Ofis
                 }
                 ignore_user_abort(true);
                 @set_time_limit(180);
-                // Aynı gün ikinci kez denenmesin (başarısız olsa bile).
-                Store::update('ofis_ozet', static function (array &$s) use ($target): void {
-                    $s['denenen'] = $target;
-                });
-                self::generateSummary($target);
+                if (self::claimSummary($target)) {
+                    self::generateSummary($target);
+                }
             } catch (\Throwable $e) {
                 error_log('Vexa özet: ' . $e->getMessage());
             }
         });
     }
 
-    public static function generateSummary(string $date): void
+    public static function generateSummary(string $date): bool
     {
         $lines = [];
         foreach (Store::read('ofis_aktivite') as $e) {
@@ -462,10 +509,10 @@ final class Ofis
             }
         }
         if (!$lines) {
-            return;
+            return false;
         }
         $names = ['vexa' => 'Vexa (sohbet asistanı)', 'planlayici' => 'Planlayıcı', 'aliskanlik' => 'Alışkanlık Takipçisi',
-            'hafiza' => 'Hafıza', 'instagram' => 'Instagram Takipçisi', 'guncelleyici' => 'Güncelleyici'];
+            'hafiza' => 'Hafıza', 'instagram' => 'Instagram Takipçisi', 'guncelleyici' => 'Güncelleyici', 'hatirlatici' => 'Hatırlatıcı'];
         $text = "Tarih: $date\n";
         foreach ($lines as $a => $ls) {
             $text .= "\n## $a — " . ($names[$a] ?? (str_starts_with($a, 'yz_') ? 'yapay zekâ ' . substr($a, 3) : $a)) . "\n"
@@ -498,11 +545,12 @@ final class Ofis
                         $s['tarih'] = $date;
                         $s['ajanlar'] = $clean;
                     });
-                    return;
+                    return true;
                 }
             } catch (\Throwable) {
                 // sıradaki yapay zekâyı dene
             }
         }
+        return false;
     }
 }

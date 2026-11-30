@@ -226,6 +226,34 @@ final class Api
                 @set_time_limit(120);
                 return Instagram::import($f['tmp_name'], (string)$f['name']);
 
+            // ----- Bildirimler ve cron -----
+            case 'push.key':
+                return ['public' => Push::vapid()['public']];
+
+            case 'push.subscribe':
+                $count = Push::subscribe((array)($in['sub'] ?? []), (string)($_SERVER['HTTP_USER_AGENT'] ?? ''), $s('app_url'));
+                return ['devices' => $count];
+
+            case 'push.unsubscribe':
+                return ['devices' => Push::unsubscribe($s('endpoint'))];
+
+            case 'push.test':
+                @set_time_limit(60);
+                $r = Push::sendAll('Vexa test bildirimi', 'Bildirimler çalışıyor ' . Context::ownerName() . ' 🎉', './?tab=settings', 'test');
+                if ($r['sent'] === 0 && !$r['errors'] && !$r['removed']) {
+                    throw new UserError('Bildirim açık bir cihaz yok. Önce "Bu cihazda bildirimleri aç"a bas.');
+                }
+                Ofis::log('hatirlatici', $r['sent'] > 0 ? "Test bildirimi gönderdim ({$r['sent']} cihaz)." : 'Test bildirimini gönderemedim.', $r['sent'] > 0 ? 'ok' : 'hata');
+                return $r;
+
+            case 'notify.save':
+                Cron::saveSettings((int)$s('once_dk', '10'), $s('aksam'));
+                return self::settingsView();
+
+            case 'cron.regen':
+                Cron::regenerate();
+                return self::settingsView();
+
             // ----- Sanal Ofis -----
             case 'ofis.key.save':
                 Ofis::saveKey($s('key'));
@@ -310,6 +338,10 @@ final class Api
             'backups' => count(Updater::backups()),
             'upload_limit' => ini_get('upload_max_filesize'),
             'ofis' => ['key_set' => Ofis::hasKey(), 'url' => Ofis::statusUrl()],
+            'push' => ['supported' => Push::supported(), 'devices' => Push::devices()],
+            'bildirim' => Cron::settings(),
+            'leads' => Cron::LEADS,
+            'cron' => Cron::status() + ['url' => Cron::url()],
         ];
     }
 
