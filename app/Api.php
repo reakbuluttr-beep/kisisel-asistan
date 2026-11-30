@@ -25,6 +25,7 @@ final class Api
             if (!Auth::check()) {
                 json_out(['error' => 'Giriş gerekli', 'reload' => true], 401);
             }
+            Ofis::scheduleDailySummary();
             json_out(self::dispatch($action, self::input()));
         } catch (UserError $e) {
             json_out(['error' => $e->getMessage()], 400);
@@ -78,7 +79,17 @@ final class Api
                 if ($debate) {
                     @set_time_limit(400);
                 }
-                $res = Providers::chat($history, $debate);
+                Ofis::busy('vexa', true);
+                try {
+                    $res = Providers::chat($history, $debate);
+                } catch (\Throwable $e) {
+                    Ofis::busy('vexa', false);
+                    Ofis::log('vexa', 'Mesaja cevap veremedim: hiçbir yapay zekâ yanıt vermedi.', 'hata');
+                    throw $e;
+                }
+                Ofis::busy('vexa', false);
+                Ofis::log('vexa', ($debate ? 'Soruyu yapay zekâlara tartıştırdım ve cevapladım' : Context::ownerName() . ' ile konuştum')
+                    . ($res['actions'] ? ', ' . count($res['actions']) . ' kayıt yaptım.' : '.'));
                 $reply = $res['text'] !== '' ? $res['text'] : ($res['actions'] ? 'Tamamdır.' : '…');
                 $at = now()->format('c');
                 $msgs = [
@@ -115,7 +126,8 @@ final class Api
             case 'program.save':
                 $fields = array_intersect_key($in, array_flip(['baslik', 'alan', 'gunler', 'saat', 'sure_dk', 'not']));
                 $id = $s('id');
-                Data::saveBlock($fields, $id !== '' ? $id : null);
+                $b = Data::saveBlock($fields, $id !== '' ? $id : null);
+                Ofis::log('planlayici', ($id !== '' ? 'Programdaki bloğu güncelledim: ' : 'Programa ekrandan eklenen bloğu kaydettim: ') . $b['baslik']);
                 return ['program' => Data::program()];
 
             case 'program.delete':
@@ -123,16 +135,21 @@ final class Api
                 return ['program' => Data::program()];
 
             case 'program.mark':
-                Data::markBlock($s('id'), $s('date', $today), $s('durum'));
+                $b = Data::markBlock($s('id'), $s('date', $today), $s('durum'));
+                $lbl = ['acik' => 'işaretini kaldırdım', 'tamam' => 'tamamlandı olarak işaretledim', 'kismen' => 'kısmen olarak işaretledim', 'yapilmadi' => 'yapılmadı olarak işaretledim'][$b['durum']];
+                Ofis::log('planlayici', $b['baslik'] . ' bloğunu ' . $lbl . '.');
                 return ['ok' => true];
 
             case 'item.save':
                 $fields = array_intersect_key($in, array_flip(['baslik', 'tur', 'tarih', 'saat', 'sure_dk', 'not', 'durum']));
                 $id = $s('id');
-                return ['item' => Data::saveItem($fields, $id !== '' ? $id : null)];
+                $item = Data::saveItem($fields, $id !== '' ? $id : null);
+                Ofis::log('planlayici', ($id !== '' ? 'Ekrandan gelen değişikliği kaydettim: ' : 'Ekrandan eklenen işi kaydettim: ') . $item['baslik']);
+                return ['item' => $item];
 
             case 'item.delete':
-                Data::deleteItem($s('id'));
+                $gone = Data::deleteItem($s('id'));
+                Ofis::log('planlayici', 'Ekrandan silinen işi kaldırdım: ' . $gone['baslik']);
                 return ['ok' => true];
 
             // ----- Alışkanlıklar -----
@@ -148,7 +165,9 @@ final class Api
             case 'habit.log':
                 $date = $s('date', $today);
                 $mode = $s('mode') === 'ekle' ? 'ekle' : 'ayarla';
-                Data::logHabit($s('id'), $date, (float)$s('value', '0'), $mode);
+                $log = Data::logHabit($s('id'), $date, (float)$s('value', '0'), $mode);
+                $hb = Data::findHabit($s('id'));
+                Ofis::log('aliskanlik', 'Ekrandan kaydettim: ' . ($hb['ad'] ?? 'alışkanlık') . ' ' . rtrim(rtrim(number_format($log['deger'], 2, ',', ''), '0'), ','));
                 return self::habitsView();
 
             // ----- Hafıza -----
@@ -157,7 +176,8 @@ final class Api
 
             case 'memory.save':
                 $id = $s('id');
-                Data::saveMemory($s('metin'), $s('kategori', 'genel'), $id !== '' ? $id : null);
+                $m = Data::saveMemory($s('metin'), $s('kategori', 'genel'), $id !== '' ? $id : null);
+                Ofis::log('hafiza', ($id !== '' ? 'Ekrandan düzeltilen bilgiyi güncelledim: ' : 'Ekrandan eklenen bilgiyi kaydettim: ') . $m['metin']);
                 return ['memory' => array_reverse(Data::memory())];
 
             case 'memory.delete':
@@ -192,6 +212,27 @@ final class Api
                 Store::update('config', static function (array &$cfg) use ($ids): void {
                     $cfg['ai']['chain'] = $ids;
                 });
+                return self::settingsView();
+
+            // ----- Instagram -----
+            case 'instagram':
+                return Instagram::view();
+
+            case 'instagram.import':
+                $f = $_FILES['file'] ?? null;
+                if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK) {
+                    throw new UserError('Dosya yüklenemedi (kod ' . (int)($f['error'] ?? 4) . '). Dosya sunucunun yükleme sınırından büyük olabilir.');
+                }
+                @set_time_limit(120);
+                return Instagram::import($f['tmp_name'], (string)$f['name']);
+
+            // ----- Sanal Ofis -----
+            case 'ofis.key.save':
+                Ofis::saveKey($s('key'));
+                return self::settingsView();
+
+            case 'ofis.key.delete':
+                Ofis::deleteKey();
                 return self::settingsView();
 
             case 'onboarding.restart':
@@ -268,6 +309,7 @@ final class Api
             'zip' => class_exists(\ZipArchive::class),
             'backups' => count(Updater::backups()),
             'upload_limit' => ini_get('upload_max_filesize'),
+            'ofis' => ['key_set' => Ofis::hasKey(), 'url' => Ofis::statusUrl()],
         ];
     }
 

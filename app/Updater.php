@@ -47,6 +47,7 @@ final class Updater
         if (function_exists('opcache_reset')) {
             @opcache_reset();
         }
+        Ofis::log('guncelleyici', 'Önce yedeği aldım, sonra sürümü güncelledim: ' . VEXA_VERSION . " → $new.");
         return ['version' => $new, 'backup' => basename($backup)];
     }
 
@@ -74,6 +75,7 @@ final class Updater
             $zip->close();
         }
         @unlink($file); // aynı yedeğe iki kez dönülmesin
+        Ofis::log('guncelleyici', "Son yedeğe geri döndüm (sürüm $ver).");
         if (function_exists('opcache_reset')) {
             @opcache_reset();
         }

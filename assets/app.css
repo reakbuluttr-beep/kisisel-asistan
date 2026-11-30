@@ -93,7 +93,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 #view > * { max-width: 680px; margin-left: auto; margin-right: auto; }
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   height: calc(var(--tabbar-h) + var(--safe-b)); padding-bottom: var(--safe-b);
   background: rgba(20, 22, 28, .96); backdrop-filter: blur(12px); border-top: 1px solid var(--line);
 }
@@ -222,3 +222,20 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 @media (min-width: 700px) {
   .msg { max-width: 72%; }
 }
+
+/* ---------- 1.2: Instagram ---------- */
+.ig-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+.ig-stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.ig-stats span { font-size: 11px; color: var(--muted); line-height: 1.2; display: block; }
+.ig-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.ig-tabs::-webkit-scrollbar { display: none; }
+.ig-tabs button { flex: none; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 7px 12px; font-size: 14px; cursor: pointer; }
+.ig-tabs button.on { color: #fff; border-color: var(--accent); background: var(--surface-2); }
+.ig-tabs small { opacity: .7; margin-left: 2px; }
+.ig-list { padding: 4px 14px; }
+.ig-user { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; font-weight: 600; }
+.ig-user:last-child { border-bottom: 0; }
+.ig-user span { font-size: 13px; color: var(--accent); font-weight: 500; }
+.howto summary { cursor: pointer; font-weight: 600; }
+.howto ol { padding-left: 20px; margin: 10px 0; display: grid; gap: 6px; font-size: 14px; }
+.tabbar span { font-size: 10.5px; }

@@ -127,7 +127,7 @@
   const num = (v) => (v === null || v === undefined) ? '–' : String(Math.round(v * 100) / 100).replace('.', ',');
 
   // ---------- Sekmeler ----------
-  const TITLES = { chat: 'Sohbet', plan: 'Plan', habits: 'Alışkanlıklar', memory: 'Hafıza', settings: 'Ayarlar' };
+  const TITLES = { chat: 'Sohbet', plan: 'Plan', habits: 'Alışkanlıklar', insta: 'Instagram', memory: 'Hafıza', settings: 'Ayarlar' };
   let current = store.get('tab', 'chat');
   if (!TITLES[current]) current = 'chat';
 
@@ -140,7 +140,7 @@
     $('#toast').hidden = true;
     view.scrollTop = 0;
     view.innerHTML = '';
-    ({ chat: renderChat, plan: renderPlan, habits: renderHabits, memory: renderMemory, settings: renderSettings })[tab]();
+    ({ chat: renderChat, plan: renderPlan, habits: renderHabits, insta: renderInsta, memory: renderMemory, settings: renderSettings })[tab]();
   }
   $$('.tabbar button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
 
@@ -579,6 +579,97 @@
     });
   }
 
+  // ================= INSTAGRAM =================
+  const IG_TABS = [
+    ['lost', 'Bırakanlar'], ['not_back', 'Geri takip etmeyen'], ['gained', 'Yeni gelenler'],
+    ['fans', 'Hayranlar'], ['pending', 'Gönderilen istek'], ['received', 'Gelen istek'],
+  ];
+  let igTab = 'lost';
+
+  async function renderInsta() {
+    view.innerHTML = '<div class="empty">Yükleniyor…</div>';
+    try {
+      const d = await api('instagram');
+      if (current === 'insta') drawInsta(d);
+    } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
+
+  function drawInsta(d) {
+    const fmt = (iso) => { const x = new Date(iso); return x.getDate() + ' ' + MONTHS[x.getMonth()] + ' ' + String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); };
+    const upload = `
+      <form class="card form" id="ig-form">
+        <div class="muted small">Instagram veri dosyası (.zip veya .json)</div>
+        <div class="file-pick">
+          <span class="btn">Dosya seç</span>
+          <span class="file-name" id="ig-name">Seçilmedi</span>
+          <input type="file" id="ig-file" aria-label="Instagram veri dosyası seç">
+        </div>
+        <button class="btn primary" type="submit">Yükle ve karşılaştır</button>
+      </form>`;
+    const howto = `
+      <details class="card howto"${d.has ? '' : ' open'}>
+        <summary>Instagram verisini nasıl indiririm?</summary>
+        <ol>
+          <li>Instagram'da profil → ☰ menü → <strong>Hesaplar Merkezi</strong>.</li>
+          <li><strong>Bilgilerin ve izinlerin</strong> → <strong>Bilgilerini indir</strong>.</li>
+          <li><strong>Bilgileri indir veya aktar</strong> → hesabını seç → <strong>Bazı bilgilerin</strong>.</li>
+          <li>Listeden sadece <strong>Takipçiler ve takip edilenler</strong>'i işaretle.</li>
+          <li><strong>Cihaza indir</strong> → tarih aralığı <strong>Tüm zamanlar</strong>, biçim <strong>JSON</strong> → <strong>Dosyaları oluştur</strong>.</li>
+          <li>Instagram hazır olunca bildirim gönderir (birkaç dakika ile birkaç saat). Zip'i indir, <strong>Dosyalar</strong>'a kaydet ve buradan yükle.</li>
+        </ol>
+        <p class="muted small">Vexa Instagram'a bağlanmaz ve şifreni istemez. Sadece senin indirdiğin dosyayı okur. "Bırakanlar" listesi için ikinci yüklemeden itibaren karşılaştırma yapılır; haftada bir yüklemen yeterli.</p>
+      </details>`;
+
+    if (!d.has) {
+      view.innerHTML = `<div class="stack">${howto}${upload}</div>`;
+    } else {
+      const L = d.lists;
+      const count = (k) => (L[k] === null ? '–' : L[k].length);
+      if (L[igTab] === null) igTab = 'not_back';
+      view.innerHTML = `<div class="stack">
+        <div class="card">
+          <div class="ig-stats">
+            <div><b>${d.counts.followers}</b><span>Takipçi</span></div>
+            <div><b>${d.counts.following}</b><span>Takip</span></div>
+            <div><b>${count('lost')}</b><span>Bıraktı</span></div>
+            <div><b>${count('not_back')}</b><span>Geri takip etmiyor</span></div>
+          </div>
+          <p class="muted small" style="margin:10px 0 0">Son yükleme: ${esc(fmt(d.at))}${d.prev_at ? ' · Karşılaştırılan: ' + esc(fmt(d.prev_at)) : ' · İlk yükleme, "Bırakanlar" bir sonraki yüklemede çıkar'}${d.partial ? ' · Dosyada tek liste vardı, eksik liste önceki yüklemeden alındı' : ''}</p>
+        </div>
+        <div class="ig-tabs">${IG_TABS.map(([k, l]) => `<button data-k="${k}" class="${k === igTab ? 'on' : ''}">${l} <small>${count(k)}</small></button>`).join('')}</div>
+        <div class="card ig-list" id="ig-list"></div>
+        ${upload}
+        ${howto}
+      </div>`;
+      const drawList = () => {
+        const list = L[igTab];
+        $('#ig-list').innerHTML = list === null
+          ? '<div class="empty">Bu liste için iki yükleme gerekiyor. Birkaç gün sonra yeni veriyi yükle.</div>'
+          : list.length
+            ? list.map((u) => `<a class="ig-user" href="https://www.instagram.com/${encodeURIComponent(u)}/" target="_blank" rel="noopener">@${esc(u)}<span>Profili aç ›</span></a>`).join('')
+            : '<div class="empty">Bu listede kimse yok.</div>';
+      };
+      $$('.ig-tabs button').forEach((b) => { b.onclick = () => { igTab = b.dataset.k; $$('.ig-tabs button').forEach((x) => x.classList.toggle('on', x === b)); drawList(); }; });
+      drawList();
+    }
+
+    const fi = $('#ig-file');
+    fi.addEventListener('change', () => { $('#ig-name').textContent = fi.files[0] ? fi.files[0].name : 'Seçilmedi'; });
+    $('#ig-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = fi.files[0];
+      if (!f) { toast('Önce Instagram dosyasını seç.', true); return; }
+      const fd = new FormData();
+      fd.append('file', f);
+      busy($('button[type=submit]', e.target), async () => {
+        const nd = await api('instagram.import', fd);
+        toast('Yüklendi ve karşılaştırıldı.');
+        igTab = nd.lists && nd.lists.lost !== null ? 'lost' : 'not_back';
+        drawInsta(nd);
+      });
+    });
+  }
+
   // ================= HAFIZA =================
   async function renderMemory() {
     view.innerHTML = '<div class="empty">Yükleniyor…</div>';
@@ -687,6 +778,17 @@
         : '<p class="error">Sunucuda PHP zip eklentisi kapalı. Hosting panelinden açılırsa uygulama içinden güncelleme yapılabilir.</p>'}
       </form>
 
+      <div class="section-title">Sanal Ofis</div>
+      <form class="card form" id="ofis-form">
+        <p class="muted small" style="margin:0">Vexa'nın ajanlarını Sanal Ofis'te göstermek için ofisin verdiği okuma anahtarını gir. Anahtar sunucuda public_html dışında, bu projeye özel bir dosyada saklanır.</p>
+        <label>Sanal Ofis okuma anahtarı<input type="password" name="key" autocomplete="off" placeholder="${s.ofis.key_set ? 'Kayıtlı ✓ (değiştirmek için yenisini yaz)' : 'ofis_…'}"></label>
+        <button class="btn primary" type="submit">Anahtarı kaydet</button>
+        ${s.ofis.key_set ? `
+          <div class="muted small">Ofiste Ayarlar → Bağlantı'daki proje kartına bu adresi yaz:</div>
+          <div class="row"><input class="grow" type="text" readonly value="${esc(s.ofis.url)}" id="ofis-url"><button type="button" class="btn small" id="copy-url">Kopyala</button></div>
+          <button type="button" class="btn ghost small" id="ofis-del">Anahtarı sil (bağlantıyı kes)</button>` : ''}
+      </form>
+
       <div class="section-title">Güvenlik</div>
       <form class="card form" id="pw-form">
         <label>Mevcut şifre<input type="password" name="current" autocomplete="current-password" required></label>
@@ -774,6 +876,22 @@
     };
     providerSel.onchange = drawAi;
     drawAi();
+
+    $('#ofis-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const key = e.target.key.value.trim();
+      if (!key) { toast('Anahtarı yapıştır.', true); return; }
+      busy($('button[type=submit]', e.target), async () => { Object.assign(s, await api('ofis.key.save', { key })); toast('Anahtar kaydedildi. Adresi ofise yazabilirsin.'); drawSettings(s); });
+    });
+    if ($('#copy-url')) $('#copy-url').onclick = async () => {
+      const inp = $('#ofis-url');
+      try { await navigator.clipboard.writeText(inp.value); toast('Adres kopyalandı.'); }
+      catch { inp.select(); toast('Adresi seçtim, kopyalayabilirsin.'); }
+    };
+    if ($('#ofis-del')) $('#ofis-del').onclick = (e) => {
+      if (!confirm('Sanal Ofis anahtarı silinsin mi? Ofis artık Vexa\'yı okuyamaz.')) return;
+      busy(e.target, async () => { Object.assign(s, await api('ofis.key.delete')); drawSettings(s); });
+    };
 
     $('#restart-onboarding').onclick = (e) => {
       if (!confirm('Vexa seni tekrar tanımak için sorular sorsun mu? Hafızadaki bilgiler silinmez.')) return;

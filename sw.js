@@ -1,5 +1,5 @@
 // Vexa Asistan service worker. Sürüm her güncellemede değişir, eski önbellek silinir.
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const CACHE = 'vexa-' + VERSION;
 const SHELL = [
   'assets/app.css?v=' + VERSION,

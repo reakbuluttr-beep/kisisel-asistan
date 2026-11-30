@@ -119,7 +119,12 @@ JSON;
     public static function run(string $name, array $a, array &$actions): array
     {
         try {
-            return self::dispatch($name, $a, $actions);
+            $before = count($actions);
+            $res = self::dispatch($name, $a, $actions);
+            foreach (array_slice($actions, $before) as $label) {
+                Ofis::log(self::agentFor($name), self::firstPerson($label));
+            }
+            return $res;
         } catch (UserError $e) {
             return ['ok' => false, 'hata' => $e->getMessage()];
         } catch (\Throwable $e) {
@@ -243,6 +248,36 @@ JSON;
                     'not' => 'Listede olmayan günler bildirilmedi demektir.'];
         }
         throw new UserError("Bilinmeyen araç: $name");
+    }
+
+    /** Aracın sanal ofisteki ajanı. */
+    private static function agentFor(string $tool): string
+    {
+        return match (true) {
+            in_array($tool, ['remember', 'update_memory', 'forget', 'finish_onboarding'], true) => 'hafiza',
+            str_contains($tool, 'habit') => 'aliskanlik',
+            default => 'planlayici',
+        };
+    }
+
+    /** Kullanıcıya gösterilen etiketi ajanın ağzından cümleye çevirir. */
+    public static function firstPerson(string $label): string
+    {
+        $map = [
+            'Hafızaya eklendi: ' => 'Hafızaya ekledim: ', 'Hafıza güncellendi: ' => 'Hafızayı güncelledim: ',
+            'Hafızadan silindi: ' => 'Hafızadan sildim: ', 'Plana eklendi: ' => 'Plana ekledim: ',
+            'Plan güncellendi: ' => 'Planı güncelledim: ', 'Plandan silindi: ' => 'Plandan sildim: ',
+            'Alışkanlık takibi başladı: ' => 'Yeni alışkanlık takibine başladım: ', 'Alışkanlık güncellendi: ' => 'Alışkanlığı güncelledim: ',
+            'Takip bırakıldı: ' => 'Takibi bıraktım: ', 'Programa eklendi: ' => 'Programa ekledim: ',
+            'Programa güncellendi: ' => 'Programı güncelledim: ', 'Programdan çıkarıldı: ' => 'Programdan çıkardım: ',
+            'Tanışma tamamlandı' => 'Tanışmayı tamamladım',
+        ];
+        foreach ($map as $from => $to) {
+            if (str_starts_with($label, $from)) {
+                return $to . substr($label, strlen($from));
+            }
+        }
+        return 'Kaydettim: ' . $label;
     }
 
     private static function pick(array $a, array $keys): array

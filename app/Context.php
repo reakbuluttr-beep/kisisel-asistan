@@ -105,6 +105,13 @@ final class Context
             self::itemLines($L, $undated);
         }
 
+        $ig = Instagram::contextLine();
+        if ($ig !== null) {
+            $L[] = '';
+            $L[] = '## Instagram';
+            $L[] = $ig . ' (Ayrıntılı listeler uygulamadaki Insta sekmesinde.)';
+        }
+
         $L[] = '';
         $L[] = '## Alışkanlıklar (son 7 gün)';
         $habits = Data::habits();

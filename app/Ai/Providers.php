@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Vexa\Ai;
 
 use Vexa\Context;
+use Vexa\Ofis;
 use Vexa\Store;
 use Vexa\Tools;
 use Vexa\UserError;
@@ -160,14 +161,25 @@ final class Providers
                 $sys[1] .= "\n\n## Not\nÖnceki bir yapay zekâ denemesi yarıda kaldı ama şu işlemler zaten yapıldı, tekrarlama: "
                     . implode('; ', $actions);
             }
+            $aid = 'yz_' . $p['id'];
+            Ofis::busy($aid, true);
             try {
                 $text = $p['type'] === 'anthropic'
                     ? Anthropic::run($p, $sys, $history, $tools, $exec)
                     : OpenAiCompat::run($p, $sys, $history, $tools, $exec);
+                Ofis::busy($aid, false);
+                Ofis::log($aid, 'Mesajı cevapladım' . ($actions ? ' ve ' . count($actions) . ' kayıt yaptım.' : '.'));
                 $notes = array_map(static fn($f) => $f . ' Sıradaki yapay zekâya geçildi.', $failed);
                 return ['text' => $text, 'actions' => $actions, 'provider' => $p['ad'] . ' · ' . $p['model'], 'notes' => $notes];
             } catch (UserError $e) {
+                Ofis::busy($aid, false);
                 $failed[] = $p['ad'] . ' hata verdi (' . $e->getMessage() . ').';
+                $code = preg_match('/HTTP (\d{3})/', $e->getMessage(), $m) ? " (HTTP {$m[1]})" : '';
+                Ofis::log($aid, "Hata verdim$code, işi sıradakine bıraktım.", 'hata');
+                $nextP = $chain[array_search($p, $chain, true) + 1] ?? null;
+                if ($nextP) {
+                    Ofis::message($aid, 'yz_' . $nextP['id'], "Cevap veremedim$code, bu mesajı sen devralır mısın?");
+                }
             }
         }
         throw new UserError("Hiçbir yapay zekâ cevap veremedi:\n" . implode("\n", $failed));
@@ -186,7 +198,14 @@ final class Providers
                 ? Anthropic::single($p, $sys, $history)
                 : OpenAiCompat::single($p, $sys, $history);
         }
+        foreach ($chain as $p) {
+            Ofis::busy('yz_' . $p['id'], true);
+        }
         $results = Http::multiPost($requests);
+        foreach ($chain as $p) {
+            Ofis::busy('yz_' . $p['id'], false);
+        }
+        $lead = 'yz_' . $chain[0]['id'];
         $out = [];
         foreach ($chain as $k => $p) {
             $r = $results[$k];
@@ -202,6 +221,16 @@ final class Providers
                 }
             } catch (UserError $e) {
                 $op['error'] = $e->getMessage();
+            }
+            $aid = 'yz_' . $p['id'];
+            if ($op['error'] === '') {
+                $words = count(preg_split('/\s+/u', trim($op['text'])) ?: []);
+                Ofis::log($aid, "Tartışmada görüşümü verdim ($words kelime).");
+                if ($aid !== $lead) {
+                    Ofis::message($aid, $lead, 'Tartışma için görüşümü yazdım, birleştirmen için sende.');
+                }
+            } else {
+                Ofis::log($aid, 'Tartışmaya katılamadım, hata verdim.', 'hata');
             }
             $out[] = $op;
         }
